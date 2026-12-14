@@ -62,3 +62,46 @@ func TestNativeTrackerMouseAndRelease(t *testing.T) {
 		t.Fatalf("mouse release: %+v", released)
 	}
 }
+
+func TestInCaptureAudioMicControlsAndMediaKeys(t *testing.T) {
+	s := inputState{hotkey: Hotkey{Modifiers: Ctrl | Alt, VK: 'X'}, useNative: true, mapper: *NewMapper(1), native: *NewNativeTracker(1)}
+	// Hardware laptop volume keys must pass straight through to Windows.
+	for _, vk := range []uint32{0xad, 0xae, 0xaf} {
+		swallow, _, hasEv := s.keyEvent(vk, true)
+		if swallow || hasEv {
+			t.Fatalf("hardware volume key %x should pass through", vk)
+		}
+	}
+	// Hold Ctrl + Alt
+	s.keyEvent(LeftCtrl, true)
+	s.keyEvent(0xa4, true)
+	// Ctrl+Alt+Up emits ControlVolUp (and allows repeats)
+	swallow, ev, hasEv := s.keyEvent(0x26, true)
+	if !swallow || !hasEv || ev.Kind != EventControl || ev.Control != ControlVolUp {
+		t.Fatalf("expected ControlVolUp: swallow=%v ev=%+v has=%v", swallow, ev, hasEv)
+	}
+	swallow, ev, hasEv = s.keyEvent(0x26, true)
+	if !swallow || !hasEv || ev.Control != ControlVolUp {
+		t.Fatalf("expected repeat ControlVolUp")
+	}
+	// Keyup of Up is swallowed cleanly and never sent to Xbox.
+	swallow, _, hasEv = s.keyEvent(0x26, false)
+	if !swallow || hasEv {
+		t.Fatalf("expected swallowed keyup with no event")
+	}
+	// Ctrl+Alt+M emits ControlMute once (deduplicates repeat).
+	swallow, ev, hasEv = s.keyEvent('M', true)
+	if !swallow || !hasEv || ev.Control != ControlMute {
+		t.Fatalf("expected ControlMute")
+	}
+	swallow, _, hasEv = s.keyEvent('M', true)
+	if !swallow || hasEv {
+		t.Fatalf("expected mute repeat suppressed")
+	}
+	s.keyEvent('M', false)
+	// Ctrl+Alt+V emits ControlMic.
+	swallow, ev, hasEv = s.keyEvent('V', true)
+	if !swallow || !hasEv || ev.Control != ControlMic {
+		t.Fatalf("expected ControlMic")
+	}
+}

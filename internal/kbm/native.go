@@ -13,6 +13,17 @@ const (
 	EventGamepad EventKind = iota + 1
 	EventMouse
 	EventKey
+	EventControl
+)
+
+type ControlAction uint8
+
+const (
+	ControlNone ControlAction = iota
+	ControlVolUp
+	ControlVolDown
+	ControlMute
+	ControlMic
 )
 
 type Event struct {
@@ -20,6 +31,7 @@ type Event struct {
 	Gamepad rtc.GamepadState
 	Mouse   rtc.MouseState
 	Key     rtc.KeyEvent
+	Control ControlAction
 }
 
 // NormalizeNativeVK maps Windows left/right modifier VKs to browser-style generic VKs

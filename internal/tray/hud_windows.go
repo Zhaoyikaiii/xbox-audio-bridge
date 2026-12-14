@@ -1,6 +1,8 @@
 package tray
 
 import (
+	"fmt"
+	"math"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -11,10 +13,10 @@ import (
 
 const (
 	hudClassName     = "XboxAudioBridge.HUD"
-	hudNativeWidth   = 476
-	hudNativeHeight  = 44
-	hudGamepadWidth  = 576
-	hudGamepadHeight = 74
+	hudNativeWidth   = 588
+	hudNativeHeight  = 72
+	hudGamepadWidth  = 588
+	hudGamepadHeight = 94
 )
 
 var (
@@ -22,15 +24,36 @@ var (
 	activeHUD   *hudWindow
 )
 
+type hudSnapshot struct {
+	mode       string
+	hotkey     string
+	volPct     int
+	muted      bool
+	micEnabled bool
+	micActive  bool
+	micErr     bool
+}
+
+func snapshotHUD(s bridge.State) hudSnapshot {
+	return hudSnapshot{
+		mode:       s.KBMMode,
+		hotkey:     s.KBMHotkey,
+		volPct:     int(math.Round(100 * s.Volume)),
+		muted:      s.Muted,
+		micEnabled: s.MicEnabled,
+		micActive:  s.MicActive,
+		micErr:     s.MicError != "",
+	}
+}
+
 type hudWindow struct {
-	hwnd     uintptr
-	dpi      int32
-	width    int32
-	height   int32
-	visible  bool
-	canvas   canvas
-	lastMode string
-	lastKey  string
+	hwnd    uintptr
+	dpi     int32
+	width   int32
+	height  int32
+	visible bool
+	canvas  canvas
+	last    hudSnapshot
 }
 
 func (h *hudWindow) create(instance uintptr) error {
@@ -50,7 +73,7 @@ func (h *hudWindow) create(instance uintptr) error {
 		return e
 	}
 	h.hwnd = hwnd
-	setLayeredAttr.Call(hwnd, 0, 236, 2) // LWA_ALPHA (~92% opacity)
+	setLayeredAttr.Call(hwnd, 0, 238, 2) // LWA_ALPHA (~93% opacity)
 	if dwmAttribute.Find() == nil {
 		dark, rounded := uint32(1), uint32(2)
 		dwmAttribute.Call(hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4)
@@ -87,10 +110,11 @@ func (h *hudWindow) sync(s bridge.State, closing bool) {
 	if s.KBMMode == config.KBMModeGamepad {
 		wLog, hLog = hudGamepadWidth, hudGamepadHeight
 	}
+	snap := snapshotHUD(s)
 	sizeChanged := !h.visible || h.width != wLog || h.height != hLog
-	contentChanged := sizeChanged || h.lastMode != s.KBMMode || h.lastKey != s.KBMHotkey
+	contentChanged := sizeChanged || h.last != snap
 	h.width, h.height = wLog, hLog
-	h.lastMode, h.lastKey = s.KBMMode, s.KBMHotkey
+	h.last = snap
 	if sizeChanged {
 		h.positionAndShow()
 	}
@@ -109,7 +133,6 @@ func (h *hudWindow) hide() {
 }
 
 func (h *hudWindow) positionAndShow() {
-	// Anchor top-center on the monitor containing the cursor (or primary fallback).
 	p := cursor()
 	packed := uintptr(uint64(uint32(p.X)) | uint64(uint32(p.Y))<<32)
 	m, _, _ := monitorFromPoint.Call(packed, 2)
@@ -136,7 +159,6 @@ func (h *hudWindow) positionAndShow() {
 	y := info.Work.T + scale(h.dpi, 14)
 	h.visible = true
 	// HWND_TOPMOST (-1), SWP_NOACTIVATE (0x10) | SWP_SHOWWINDOW (0x40) = 0x50.
-	// Never activates the HUD so KBM foreground focus tracking stays untouched.
 	setWindowPos.Call(h.hwnd, ^uintptr(0), uintptr(x), uintptr(y), uintptr(pw), uintptr(ph), 0x50)
 }
 
@@ -166,15 +188,12 @@ func (c *canvas) prepareSize(dpi, wLog, hLog int32) bool {
 	return true
 }
 
-func (h *hudWindow) paint(s bridge.State) {
-	var ps paintStruct
-	dc, _, _ := beginPaint.Call(h.hwnd, uintptr(unsafe.Pointer(&ps)))
-	defer endPaint.Call(h.hwnd, uintptr(unsafe.Pointer(&ps)))
+func (h *hudWindow) draw(s bridge.State) {
 	wLog, hLog := h.width, h.height
 	if wLog == 0 || hLog == 0 {
 		wLog, hLog = hudNativeWidth, hudNativeHeight
 	}
-	if dc == 0 || !h.canvas.prepareSize(h.dpi, wLog, hLog) {
+	if !h.canvas.prepareSize(h.dpi, wLog, hLog) {
 		return
 	}
 	c := &h.canvas
@@ -189,22 +208,75 @@ func (h *hudWindow) paint(s bridge.State) {
 	if isGamepad {
 		modeText = "Xbox 虚拟手柄"
 	}
-	// Subtle top accent line & badge pills.
+
+	// Top Xbox green accent bar & divider line.
 	c.round(0, 0, float64(wLog), 2, 0, 0x107c10)
 	c.dot(20, 22, 4.2, accent)
-	c.round(136, 10, 1, 24, 0, 0x333840)
-	c.round(150, 9, 154, 26, 8, 0x1e3528)
-	c.round(314, 9, 148, 26, 8, 0x262a30)
-	if isGamepad {
-		c.round(16, 44, float64(wLog-32), 1, 0, 0x2b3036)
+	c.round(134, 10, 1, 24, 0, 0x333840)
+
+	// Volume pill (x=146..244)
+	volBg, volFg := uint32(0x252930), uint32(primary)
+	volGlyph := "\ue767"
+	volText := fmt.Sprintf("%.0f%%", 100*s.Volume)
+	if s.Muted || s.Volume == 0 {
+		volBg, volFg = 0x36282a, warn
+		volGlyph = "\ue74f"
+		if s.Muted {
+			volText = "静音"
+		}
 	}
-	c.text(32, 9, 98, 26, left, primary, yahei, 13, 600, modeText)
-	c.text(154, 9, 146, 26, center, accent, yahei, 12, 600, "切回电脑 "+s.KBMHotkey)
-	c.text(318, 9, 140, 26, center, secondary, segoe, 12, 500, "紧急 Ctrl+Shift+Esc")
-	if isGamepad {
-		c.text(16, 47, wLog-32, 22, center, secondary, yahei, 11, 400, "WASD 移动 · 鼠标 视角 · 左右键 扳机 · Space A · C B · R X · Esc Menu · 方向键 十字键")
+	c.round(146, 9, 98, 26, 8, volBg)
+
+	// Microphone pill (x=254..352)
+	micBg, micFg := uint32(0x252930), uint32(secondary)
+	micText := "麦关"
+	switch {
+	case s.MicError != "":
+		micBg, micFg, micText = 0x442d2b, warn, "麦异常"
+	case s.MicActive:
+		micBg, micFg, micText = 0x1e3528, accent, "麦开"
+	case s.MicEnabled:
+		micBg, micFg, micText = 0x3d3624, 0xf5cc78, "开麦中"
 	}
-	bitBlt.Call(dc, 0, 0, uintptr(c.width), uintptr(c.height), c.dc, 0, 0, 0x00cc0020)
+	c.round(254, 9, 98, 26, 8, micBg)
+
+	// Toggle hotkey pill (x=362..572)
+	c.round(362, 9, 210, 26, 8, 0x1e3528)
+
+	// Separator between status row and shortcut hint row.
+	c.round(16, 43, float64(wLog-32), 1, 0, 0x2b3036)
+
+	// Text & icons (after all pixel writes).
+	c.text(32, 9, 96, 26, left, primary, yahei, 13, 600, modeText)
+
+	c.glyph(152, 9, 24, 26, volFg, 14, volGlyph)
+	c.text(176, 9, 62, 26, center, volFg, segoe, 13, 600, volText)
+
+	c.glyph(260, 9, 24, 26, micFg, 14, "\ue720")
+	c.text(284, 9, 62, 26, center, micFg, yahei, 12, 600, micText)
+
+	c.text(368, 9, 198, 26, center, accent, yahei, 12, 600, "切回电脑 "+s.KBMHotkey)
+
+	// Row 2: In-capture audio/mic & emergency shortcuts.
+	c.text(16, 47, wLog-32, 20, center, secondary, yahei, 11, 400, "Ctrl+Alt+↑/↓ 调音量 · Ctrl+Alt+M 静音 · Ctrl+Alt+V 开关麦 · 笔记本音量键直通 · Ctrl+Shift+Esc 紧急退出")
+
+	// Row 3 (gamepad mode only): quick keymap reminder.
+	if isGamepad {
+		c.text(16, 69, wLog-32, 20, center, 0x828891, yahei, 11, 400, "WASD 移动 · 鼠标 视角 · 左右键 扳机 · Space A · C B · R X · Esc Menu · 方向键 十字键")
+	}
+}
+
+func (h *hudWindow) paint(s bridge.State) {
+	var ps paintStruct
+	dc, _, _ := beginPaint.Call(h.hwnd, uintptr(unsafe.Pointer(&ps)))
+	defer endPaint.Call(h.hwnd, uintptr(unsafe.Pointer(&ps)))
+	if dc == 0 {
+		return
+	}
+	h.draw(s)
+	if h.canvas.dc != 0 {
+		bitBlt.Call(dc, 0, 0, uintptr(h.canvas.width), uintptr(h.canvas.height), h.canvas.dc, 0, 0, 0x00cc0020)
+	}
 }
 
 func hudProc(hwnd, id, wp, lp uintptr) uintptr {

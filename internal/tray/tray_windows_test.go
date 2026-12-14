@@ -352,20 +352,36 @@ func TestHUDWindow(t *testing.T) {
 
 	s := b.State()
 	s.KBMActive = true
+	s.MicEnabled = true
+	s.MicActive = true
 	w.hud.sync(s, false)
 	if !w.hud.visible || w.hud.width != hudNativeWidth {
 		t.Fatalf("expected native HUD visible, got visible=%v width=%d", w.hud.visible, w.hud.width)
+	}
+	w.hud.dpi = 144
+	w.hud.draw(s)
+	flush.Call()
+	if path := os.Getenv("XBOX_TEST_HUD_PREVIEW"); path != "" {
+		preview(t, &w.hud.canvas, path)
 	}
 	afterFG, _, _ := fg.Call()
 	if afterFG == w.hud.hwnd && beforeFG != w.hud.hwnd {
 		t.Fatal("HUD must not steal foreground focus")
 	}
 
+	// Volume & mute updates must update HUD snapshot cleanly.
+	s.Volume = 0.75
+	s.Muted = true
+	w.hud.sync(s, false)
+	if !w.hud.last.muted || w.hud.last.volPct != 75 {
+		t.Fatalf("expected updated HUD audio snapshot, got %+v", w.hud.last)
+	}
+
 	// Switch to gamepad mode and verify expanded HUD.
 	s.KBMMode = "gamepad"
 	w.hud.sync(s, false)
-	if !w.hud.visible || w.hud.width != hudGamepadWidth {
-		t.Fatalf("expected gamepad HUD visible, got visible=%v width=%d", w.hud.visible, w.hud.width)
+	if !w.hud.visible || w.hud.height != hudGamepadHeight {
+		t.Fatalf("expected gamepad HUD visible, got visible=%v height=%d", w.hud.visible, w.hud.height)
 	}
 
 	// Disable HUD preference and verify it hides immediately.

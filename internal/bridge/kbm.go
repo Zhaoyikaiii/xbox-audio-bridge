@@ -236,7 +236,7 @@ func (b *Controller) startInput() error {
 }
 
 func (b *Controller) sendInput(peer gamepad, w *sender) {
-	err := w.run(peer)
+	err := w.run(peer, b.handleControl)
 	// Release may already be joining this worker. Never wait for
 	// the transition lock before signalling completion.
 	close(w.done)
@@ -254,7 +254,23 @@ func (b *Controller) sendInput(peer gamepad, w *sender) {
 	b.notify()
 }
 
-func (w *sender) run(peer gamepad) error {
+func (b *Controller) handleControl(act kbm.ControlAction) {
+	switch act {
+	case kbm.ControlVolUp:
+		if b.Muted() {
+			b.SetMuted(false)
+		}
+		b.SetVolume(b.Volume() + 0.05)
+	case kbm.ControlVolDown:
+		b.SetVolume(b.Volume() - 0.05)
+	case kbm.ControlMute:
+		b.SetMuted(!b.Muted())
+	case kbm.ControlMic:
+		_ = b.SetMicEnabled(!b.MicEnabled())
+	}
+}
+
+func (w *sender) run(peer gamepad, onControl func(kbm.ControlAction)) error {
 	for {
 		select {
 		case <-w.stop:
@@ -274,6 +290,10 @@ func (w *sender) run(peer gamepad) error {
 				err = peer.SendMouse(ev.Mouse)
 			case kbm.EventKey:
 				err = peer.SendKeyboard(ev.Key)
+			case kbm.EventControl:
+				if onControl != nil {
+					onControl(ev.Control)
+				}
 			}
 			if err != nil {
 				return err

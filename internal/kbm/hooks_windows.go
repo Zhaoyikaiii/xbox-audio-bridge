@@ -17,13 +17,14 @@ var (
 // Only accessed on the thread that owns the low-level hooks. Windows calls
 // them before updating its key state, so track both sides of each modifier.
 type inputState struct {
-	mapper    Mapper
-	native    NativeTracker
-	useNative bool
-	hotkey    Hotkey
-	inherited [256]bool
-	exiting   bool
-	drain     uint32
+	mapper        Mapper
+	native        NativeTracker
+	useNative     bool
+	hotkey        Hotkey
+	inherited     [256]bool
+	ctrlSwallowed [256]bool
+	exiting       bool
+	drain         uint32
 }
 
 func (s *inputState) modifiers() uint32 {
@@ -58,11 +59,19 @@ func (s *inputState) keyEvent(v uint32, down bool) (swallow bool, ev Event, hasE
 	if v >= 256 {
 		return true, Event{}, false
 	}
+	// Always pass laptop hardware volume keys (Mute/Down/Up) straight to Windows.
+	if v == 0xad || v == 0xae || v == 0xaf {
+		return false, Event{}, false
+	}
 	if s.inherited[v] {
 		if !down {
 			s.inherited[v] = false
 		}
 		return down || v == s.hotkey.VK, Event{}, false
+	}
+	if !down && s.ctrlSwallowed[v] {
+		s.ctrlSwallowed[v] = false
+		return true, Event{}, false
 	}
 	if down && !s.mapper.held[v] {
 		mods := s.modifiers()
@@ -74,6 +83,33 @@ func (s *inputState) keyEvent(v uint32, down bool) (swallow bool, ev Event, hasE
 			s.exiting = true
 			s.drain = v
 			return true, Event{}, false
+		}
+	}
+	// In-capture local audio/mic controls: Ctrl+Alt+Up/Down (volume), M (mute), V (mic).
+	// Checked after ToggleHotkey so the user's custom toggle hotkey always wins.
+	if down {
+		mods := s.modifiers()
+		if mods == Ctrl|Alt {
+			switch v {
+			case 0x26: // VK_UP (allows repeat for smooth volume ramp)
+				s.ctrlSwallowed[v] = true
+				return true, Event{Kind: EventControl, Control: ControlVolUp}, true
+			case 0x28: // VK_DOWN
+				s.ctrlSwallowed[v] = true
+				return true, Event{Kind: EventControl, Control: ControlVolDown}, true
+			case 'M':
+				if !s.ctrlSwallowed[v] {
+					s.ctrlSwallowed[v] = true
+					return true, Event{Kind: EventControl, Control: ControlMute}, true
+				}
+				return true, Event{}, false
+			case 'V':
+				if !s.ctrlSwallowed[v] {
+					s.ctrlSwallowed[v] = true
+					return true, Event{Kind: EventControl, Control: ControlMic}, true
+				}
+				return true, Event{}, false
+			}
 		}
 	}
 	s.mapper.Key(v, down)
