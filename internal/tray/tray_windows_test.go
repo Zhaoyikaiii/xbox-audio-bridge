@@ -43,6 +43,83 @@ func TestFlyoutPlacement(t *testing.T) {
 	}
 }
 
+func TestFlyoutActions(t *testing.T) {
+	for _, tc := range []struct {
+		x, y int
+		want action
+	}{
+		{100, 36, header}, {35, 107, mute}, {178, 108, slider}, {315, 160, microphone},
+		{315, 228, keyboardMouse}, {110, 239, keyboardMouse}, {250, 219, recordHotkey},
+		{40, 287, devices}, {250, 287, reconnect}, {320, 287, quit}, {250, 262, nothing},
+	} {
+		if got := hit(tc.x, tc.y); got != tc.want {
+			t.Fatal(tc, got)
+		}
+	}
+	if iconFor(bridge.State{Status: bridge.Connected, KBMActive: true, MicActive: true}) != live+inputOffset {
+		t.Fatal("missing indicator")
+	}
+}
+
+func TestFlyoutRecord(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	b := bridge.New(bridge.Options{Tray: true})
+	defer b.Stop()
+	w := &window{ctrl: b, dpi: 96}
+	if err := w.create(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.destroy()
+	// Exercise the real window procedure without showing or focusing it.
+	w.visible = true
+	send := func(id, wp, lp uintptr) { sendMessage.Call(w.hwnd, id, wp, lp) }
+	start := func() {
+		send(wmLeftDown, 0, 250|219<<16)
+		send(wmLeftUp, 0, 250|219<<16)
+		if !w.record.active {
+			t.Fatal("not recording")
+		}
+	}
+	start()
+	send(wmKey, 'M', 0)
+	if !w.record.active || w.record.problem == "" || b.Muted() {
+		t.Fatal(w.record)
+	}
+	send(wmKey, 27, 0)
+	if w.record.active || !w.visible || b.KBMHotkey() != "Ctrl+Alt+X" {
+		t.Fatal("cancel")
+	}
+	start()
+	send(wmSysKey, 18, 0)
+	send(wmSysKey, 'Z', 0)
+	if w.record.active || b.KBMHotkey() != "Alt+Z" {
+		t.Fatal(b.State())
+	}
+	start()
+	send(wmKey, 17, 1<<24)
+	send(wmKeyUp, 17, 1<<24)
+	if w.record.active || b.KBMHotkey() != "RightCtrl" {
+		t.Fatal(b.State())
+	}
+	start()
+	send(wmKey, 119, 0)
+	reload := bridge.New(bridge.Options{})
+	defer reload.Stop()
+	if w.record.active || reload.KBMHotkey() != "F8" {
+		t.Fatal(reload.State())
+	}
+	send(wmLeftDown, 0, 315|230<<16)
+	if !w.visible {
+		t.Fatal("early capture")
+	}
+	send(wmLeftUp, 0, 315|230<<16)
+	if w.visible || b.KBMEnabled() || b.State().KBMError == "" {
+		t.Fatal(b.State())
+	}
+}
+
 func handles() (uintptr, uintptr) {
 	get := user.NewProc("GetGuiResources")
 	g, _, _ := get.Call(uintptr(windows.CurrentProcess()), 0)
@@ -143,6 +220,7 @@ func TestShellIcon(t *testing.T) {
 }
 
 func TestFlyoutWindow(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	b := bridge.New(bridge.Options{Volume: 1, Console: "Living Room"})
@@ -157,6 +235,7 @@ func TestFlyoutWindow(t *testing.T) {
 		items := make(map[uintptr]choice)
 		w.submenu(menu, items, false)
 		w.submenu(menu, items, true)
+		w.inputMenu(menu)
 		if len(items) < 2 {
 			t.Error("missing device menus")
 		}
@@ -212,7 +291,9 @@ func TestFlyoutWindow(t *testing.T) {
 			if pass == 2 {
 				s.MicError = "无法打开麦克风，请检查设备及隐私权限"
 			}
-			w.canvas.draw(s, nothing, false)
+			s.KBMActive = pass == 2
+			s.KBMEnabled = s.KBMActive
+			w.canvas.draw(s, nothing, false, recorder{active: pass == 0})
 			flush.Call()
 			if path := os.Getenv("XBOX_TEST_PREVIEW"); path != "" && dpi == 144 && pass == 1 {
 				preview(t, &w.canvas, path)
@@ -221,6 +302,8 @@ func TestFlyoutWindow(t *testing.T) {
 		w.destroy()
 		if gg, uu := handles(); pass > 0 && (gg != g || uu != u) {
 			t.Fatalf("GDI %d -> %d, USER %d -> %d", g, gg, u, uu)
+		} else if pass > 0 {
+			t.Logf("GDI delta %d, USER delta %d", gg-g, uu-u)
 		}
 	}
 }
@@ -247,6 +330,52 @@ func TestShellMessagePump(t *testing.T) {
 	}
 	if active != nil {
 		t.Fatal("window not released")
+	}
+}
+
+func TestHUDWindow(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	t.Setenv("APPDATA", t.TempDir())
+	b := bridge.New(bridge.Options{Volume: 1, Console: "Living Room"})
+	defer b.Stop()
+	if !b.KBMHUD() {
+		t.Fatal("HUD should default to enabled")
+	}
+	w := &window{ctrl: b, dpi: 96}
+	if err := w.create(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.destroy()
+	fg := user.NewProc("GetForegroundWindow")
+	beforeFG, _, _ := fg.Call()
+
+	s := b.State()
+	s.KBMActive = true
+	w.hud.sync(s, false)
+	if !w.hud.visible || w.hud.width != hudNativeWidth {
+		t.Fatalf("expected native HUD visible, got visible=%v width=%d", w.hud.visible, w.hud.width)
+	}
+	afterFG, _, _ := fg.Call()
+	if afterFG == w.hud.hwnd && beforeFG != w.hud.hwnd {
+		t.Fatal("HUD must not steal foreground focus")
+	}
+
+	// Switch to gamepad mode and verify expanded HUD.
+	s.KBMMode = "gamepad"
+	w.hud.sync(s, false)
+	if !w.hud.visible || w.hud.width != hudGamepadWidth {
+		t.Fatalf("expected gamepad HUD visible, got visible=%v width=%d", w.hud.visible, w.hud.width)
+	}
+
+	// Disable HUD preference and verify it hides immediately.
+	if err := b.SetKBMHUD(false); err != nil {
+		t.Fatal(err)
+	}
+	s.KBMHUD = b.KBMHUD()
+	w.hud.sync(s, false)
+	if w.hud.visible {
+		t.Fatal("HUD should hide when disabled")
 	}
 }
 

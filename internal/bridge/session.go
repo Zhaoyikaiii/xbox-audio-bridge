@@ -30,12 +30,18 @@ func (b *Controller) status(s Status, err error) {
 	b.notify()
 }
 
+func isConsoleEnded(err error) bool {
+	return errors.Is(err, rtc.ErrConsoleDisconnected) || errors.Is(err, xhome.ErrSessionEnded)
+}
+
 // Run owns one session at a time. Finish DELETE before manual or automatic
 // reconnect. The tray stays available after a login error for manual retry.
 func (b *Controller) Run(parent context.Context) error {
-	detach := context.AfterFunc(parent, b.stop)
+	detach := context.AfterFunc(parent, b.Stop)
 	defer detach()
-	defer b.stop()
+	defer b.Stop()
+	b.openInput()
+	defer b.closeInput()
 	for b.ctx.Err() == nil && parent.Err() == nil {
 		attempt, cancel := context.WithCancel(b.ctx)
 		b.mu.Lock()
@@ -47,12 +53,22 @@ func (b *Controller) Run(parent context.Context) error {
 		b.status(Connecting, nil)
 		err := b.runConnection(attempt)
 		if attempt.Err() == nil {
-			b.status(Error, err)
-			if !b.opts.Tray {
-				cancel()
-				return err
+			if isConsoleEnded(err) {
+				b.status(Disconnected, nil)
+				if !b.opts.Tray {
+					cancel()
+					fmt.Println("Xbox 主机已主动断开连接。")
+					return nil
+				}
+				<-attempt.Done()
+			} else {
+				b.status(Error, err)
+				if !b.opts.Tray {
+					cancel()
+					return err
+				}
+				<-attempt.Done()
 			}
-			<-attempt.Done()
 		}
 		cancel()
 	}
@@ -71,7 +87,7 @@ func (b *Controller) runConnection(ctx context.Context) error {
 	for ctx.Err() == nil {
 		start := time.Now()
 		err = b.session(ctx, conn)
-		if ctx.Err() != nil || !b.opts.Reconnect || transport.IsStatus(err, 400) || transport.IsStatus(err, 401) || transport.IsStatus(err, 403) {
+		if ctx.Err() != nil || !b.opts.Reconnect || isConsoleEnded(err) || transport.IsStatus(err, 400) || transport.IsStatus(err, 401) || transport.IsStatus(err, 403) {
 			return err
 		}
 		if time.Since(start) > 2*time.Minute {
@@ -163,6 +179,7 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 	}
 	stopSetup()
 	live, stop := context.WithCancel(ctx)
+	b.setInputPeer(peer)
 	played := make(chan error, 1)
 	kept := make(chan error, 1)
 	go func() {
@@ -184,12 +201,16 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 		b.mu.Lock()
 		b.counters = &peer.Stats
 		b.state.Status = Connected
+		if b.state.KBMError == errWaitForConsole.Error() {
+			b.state.KBMError = ""
+		}
 		b.mu.Unlock()
 		b.notify()
 		b.micLoop(live, peer)
 	}()
 	defer func() {
 		stop()
+		b.dropInput()
 		<-micDone
 		b.mu.Lock()
 		b.counters = nil
@@ -225,6 +246,9 @@ func (b *Controller) keepalive(ctx context.Context, s *xhome.Session) error {
 			return ctx.Err()
 		case <-ticker.C:
 			if err := s.Keepalive(ctx); err != nil {
+				if errors.Is(err, xhome.ErrSessionEnded) {
+					return err
+				}
 				failures++
 				if failures >= 2 {
 					return fmt.Errorf("keepalive: %w", err)
@@ -251,6 +275,7 @@ func (b *Controller) monitor(ctx context.Context, p *rtc.Peer, ring *audio.Ring,
 		fmt.Printf("Audio %.1f pkt/s | lost %d late %d invalid %d | PCM %.1f ms dropped %d frames underruns %d | video %d pkt %.1f MiB | ICE %s | mic live=%v sent=%d error=%q\n",
 			float64(packets-prevPackets)/now.Sub(last).Seconds(), s.Lost.Load(), s.Late.Load(), s.Invalid.Load(), buf.BufferedMS, buf.DroppedFrames, buf.Underruns, s.Video.Load(), float64(s.VideoBytes.Load())/(1<<20), p.Pair(), s.MicActive.Load(), s.MicPacketsSent.Load(), s.LastMicError())
 		prevPackets, last = packets, now
+		fmt.Printf("KBM active=%v sent=%d hotkey=%s\n", b.KBMEnabled(), s.GamepadPacketsSent.Load(), b.KBMHotkey())
 	}
 	for {
 		select {
@@ -258,6 +283,10 @@ func (b *Controller) monitor(ctx context.Context, p *rtc.Peer, ring *audio.Ring,
 			return ctx.Err()
 		case err := <-p.Errors:
 			return err
+		case <-p.InputLost:
+			if b.KBMEnabled() {
+				b.SetKBMEnabled(false)
+			}
 		case err := <-played:
 			if err == nil {
 				return ctx.Err()

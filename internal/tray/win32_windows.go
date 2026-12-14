@@ -39,6 +39,7 @@ var (
 	setWindowPos     = user.NewProc("SetWindowPos")
 	setForeground    = user.NewProc("SetForegroundWindow")
 	showWindow       = user.NewProc("ShowWindow")
+	setLayeredAttr   = user.NewProc("SetLayeredWindowAttributes")
 	setCapture       = user.NewProc("SetCapture")
 	releaseCapture   = user.NewProc("ReleaseCapture")
 	trackMouse       = user.NewProc("TrackMouseEvent")
@@ -75,6 +76,9 @@ const (
 	wmErase          = 0x0014
 	wmNCLButtonDown  = 0x00a1
 	wmKey            = 0x0100
+	wmKeyUp          = 0x0101
+	wmSysKey         = 0x0104
+	wmSysKeyUp       = 0x0105
 	htCaption        = 2
 	wmMoveMouse      = 0x0200
 	wmLeftDown       = 0x0201
@@ -88,6 +92,7 @@ const (
 	wmRefresh        = 0x8002
 	wmShow           = 0x8003
 	wmFinished       = 0x8004
+	wmStartInput     = 0x8005
 	nimAdd           = 0
 	nimModify        = 1
 	nimDelete        = 2

@@ -15,10 +15,19 @@ const (
 	muted
 	live
 	mutedLive
-	iconCount
+	inputOffset
+	iconCount = 2 * inputOffset
 )
 
 func iconFor(s bridge.State) variant {
+	v := audioIcon(s)
+	if s.KBMActive {
+		return v + inputOffset
+	}
+	return v
+}
+
+func audioIcon(s bridge.State) variant {
 	if s.Status != bridge.Connected {
 		return dim
 	}
@@ -37,6 +46,16 @@ func iconFor(s bridge.State) variant {
 // Curved arms taper towards the lower rim. Supersample in premultiplied
 // color space so that white edges stay clean over light and dark taskbars.
 func emblem(x, y float64, v variant) uint32 {
+	if v >= inputOffset {
+		v -= inputOffset
+		d := (x+.63)*(x+.63) + (y-.63)*(y-.63)
+		if d < .044 {
+			return 0x6bd5ff
+		}
+		if d < .081 {
+			return 0x102330
+		}
+	}
 	if v == live || v == mutedLive {
 		d := (x-.63)*(x-.63) + (y-.63)*(y-.63)
 		if d < .044 {

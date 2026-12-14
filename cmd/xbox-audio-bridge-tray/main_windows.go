@@ -14,7 +14,7 @@ import (
 func main() {
 	opts, err := bridge.Parse(os.Args[1:], true)
 	if errors.Is(err, flag.ErrHelp) {
-		tray.Message("xbox-audio-bridge-tray.exe [--console ID] [--device NAME] [--mic-device NAME] [--mic] [--volume 1.0] [--buffer-ms 30] [--proxy URL] [--reconnect=true]")
+		tray.Message("xbox-audio-bridge-tray.exe [--console ID] [--device NAME] [--mic-device NAME] [--mic] [--volume 1.0] [--buffer-ms 30] [--proxy URL] [--reconnect=true] [--hotkey Ctrl+Alt+X] [--kbm-mode native|gamepad] [--kbm-hud=true] [--mouse-sens 1.0]\n键鼠默认关闭（原生键鼠模式），按 Ctrl+Shift+Esc 紧急交还电脑。")
 		return
 	}
 	if err == nil {

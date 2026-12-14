@@ -126,7 +126,34 @@ func (c *canvas) glyph(x, y, w, h int32, color uint32, size int, g string) {
 	c.text(x, y, w, h, center, color, "Segoe MDL2 Assets", size, 400, g)
 }
 
-func (c *canvas) draw(s bridge.State, hover action, drag bool) {
+func (c *canvas) switchRow(y float64, hover, enabled, active bool) uint32 {
+	row, ink := uint32(0x25282d), uint32(secondary)
+	if hover {
+		row = 0x2d3036
+	}
+	if active {
+		row, ink = 0x1e3528, accent
+		if hover {
+			row = 0x23432f
+		}
+	}
+	c.round(16, y, 336, 55, 12, row)
+	if enabled {
+		toggle := uint32(0x9cae9e)
+		if active {
+			toggle = accent
+		}
+		c.round(293, y+16.5, 42, 22, 11, toggle)
+		c.dot(324, y+27.5, 7.5, 0x122417)
+	} else {
+		c.round(293, y+16.5, 42, 22, 11, 0x8e939e)
+		c.round(294.3, y+17.8, 39.4, 19.4, 10, row)
+		c.dot(304, y+27.5, 6.5, 0xe0e3e8)
+	}
+	return ink
+}
+
+func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder) {
 	flush.Call()
 	for i := range c.pixels {
 		c.pixels[i] = base
@@ -172,36 +199,20 @@ func (c *canvas) draw(s bridge.State, hover action, drag bool) {
 		bar = 0x107c10
 	}
 	c.dot(thumb, 107, radius, bar)
-	row, ink := uint32(0x25282d), uint32(secondary)
-	if hover == microphone {
-		row = 0x2d3036
+	ink := c.switchRow(138, hover == microphone, s.MicEnabled, s.MicActive)
+	keyInk := c.switchRow(201, hover == keyboardMouse, s.KBMEnabled, s.KBMActive)
+	keyBadge, keyText := uint32(0x383c42), uint32(primary)
+	if hover == recordHotkey || record.active {
+		keyBadge, keyText = 0x30513d, accent
 	}
-	if s.MicActive {
-		row, ink = 0x1e3528, accent
-		if hover == microphone {
-			row = 0x23432f
-		}
-	}
-	c.round(16, 138, 336, 55, 12, row)
-	if s.MicEnabled {
-		toggle := uint32(0x9cae9e)
-		if s.MicActive {
-			toggle = accent
-		}
-		c.round(293, 154.5, 42, 22, 11, toggle)
-		c.dot(324, 165.5, 7.5, 0x122417)
-	} else {
-		c.round(293, 154.5, 42, 22, 11, 0x8e939e)
-		c.round(294.3, 155.8, 39.4, 19.4, 10, row)
-		c.dot(304, 165.5, 6.5, 0xe0e3e8)
-	}
+	c.round(230, 208, 46, 22, 6, keyBadge)
 	switch hover {
 	case devices:
-		c.round(16, 204, 200, 36, 8, 0x2b2e33)
+		c.round(16, footerY, 200, 36, 8, 0x2b2e33)
 	case reconnect:
-		c.round(220, 204, 72, 36, 8, 0x2b2e33)
+		c.round(220, footerY, 72, 36, 8, 0x2b2e33)
 	case quit:
-		c.round(296, 204, 56, 36, 8, 0x422d2d)
+		c.round(296, footerY, 56, 36, 8, 0x422d2d)
 	}
 	// No further CPU writes to the DIB until the next GdiFlush.
 	offset := uintptr(scale(c.dpi, 18))
@@ -237,16 +248,36 @@ func (c *canvas) draw(s bridge.State, hover action, drag bool) {
 		mic = "正在开启…"
 	}
 	c.text(68, 166, 215, 21, left, ink, yahei, 12, 400, mic)
+	c.glyph(21, 201, 42, 55, keyInk, 20, "\ue765")
+	modeLabel := "原生键鼠"
+	if s.KBMMode == "gamepad" {
+		modeLabel = "虚拟手柄"
+	}
+	keyTitle, edit, detail := "键鼠控制", "改键", modeLabel+" · 快捷键 "+s.KBMHotkey
+	switch {
+	case record.active:
+		keyTitle, edit, detail, keyInk = "录制快捷键", "取消", "请按下新快捷键… (Esc 取消)", accent
+		if record.problem != "" {
+			detail, keyInk = record.problem, warn
+		}
+	case s.KBMActive:
+		detail = modeLabel + "接管中 · 按 " + s.KBMHotkey + " 交还"
+	case s.KBMError != "":
+		detail, keyInk = s.KBMError, warn
+	}
+	c.text(68, 206, 156, 23, left, primary, yahei, 14, 600, keyTitle)
+	c.text(230, 208, 46, 22, center, keyText, yahei, 12, 500, edit)
+	c.text(68, 229, 218, 21, left, keyInk, yahei, 12, 400, detail)
 	device := s.OutputName
 	if device == "" {
 		device = "输出设备"
 	}
-	c.glyph(20, 204, 26, 36, secondary, 15, "\ue7f6")
-	c.text(50, 204, 140, 36, left, secondary, yahei, 12, 400, device)
-	c.glyph(190, 204, 24, 36, secondary, 10, "\ue70d")
-	c.glyph(222, 204, 27, 36, secondary, 14, "\ue72c")
-	c.text(250, 204, 36, 36, center, primary, yahei, 13, 400, "重连")
-	c.text(296, 204, 56, 36, center, primary, yahei, 13, 400, "退出")
+	c.glyph(20, footerY, 26, 36, secondary, 15, "\ue7f6")
+	c.text(50, footerY, 140, 36, left, secondary, yahei, 12, 400, device)
+	c.glyph(190, footerY, 24, 36, secondary, 10, "\ue70d")
+	c.glyph(222, footerY, 27, 36, secondary, 14, "\ue72c")
+	c.text(250, footerY, 36, 36, center, primary, yahei, 13, 400, "重连")
+	c.text(296, footerY, 56, 36, center, primary, yahei, 13, 400, "退出")
 }
 
 func (w *window) paint() {
@@ -257,6 +288,6 @@ func (w *window) paint() {
 		return
 	}
 	c := &w.canvas
-	c.draw(w.ctrl.State(), w.hover, w.drag)
+	c.draw(w.ctrl.State(), w.hover, w.drag, w.record)
 	bitBlt.Call(dc, 0, 0, uintptr(c.width), uintptr(c.height), c.dc, 0, 0, 0x00cc0020)
 }

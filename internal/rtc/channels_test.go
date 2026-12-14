@@ -3,6 +3,7 @@ package rtc
 import (
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/netip"
 	"strings"
@@ -52,8 +53,8 @@ func TestHandshakeOutOfOrder(t *testing.T) {
 			t.Fatal(wire)
 		}
 	}
-	if err := c.receive([]byte(`{"type":"TransactionStart","id":"42","target":"/streaming/sessionLifetimeManagement/serverInitiatedDisconnect"}`)); err == nil {
-		t.Fatal("missing disconnect")
+	if err := c.receive([]byte(`{"type":"TransactionStart","id":"42","target":"/streaming/sessionLifetimeManagement/serverInitiatedDisconnect"}`)); !errors.Is(err, ErrConsoleDisconnected) {
+		t.Fatalf("expected ErrConsoleDisconnected, got %v", err)
 	}
 	if sent[11] != `message:{"type":"TransactionComplete","content":"\"\"","id":"42","cv":""}` {
 		t.Fatal(sent[11])

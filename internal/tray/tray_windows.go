@@ -24,10 +24,15 @@ type window struct {
 	hand, arrow                      uintptr
 	dpi                              int32
 	canvas                           canvas
+	hud                              hudWindow
+	record                           recorder
+	inputPressed                     bool
 	hover                            action
 	visible, drag, menuOpen, closing bool
 	inactive                         time.Time
 	lastTip, lastError               string
+	lastInputError                   string
+	shownInputHint                   bool
 }
 
 // One callback for the process lifetime. Only the thread holding the
@@ -72,6 +77,8 @@ func Run(ctx context.Context, opts bridge.Options) error {
 	hwnd := w.hwnd
 	w.ctrl.OnChange(func() { postMessage.Call(hwnd, wmRefresh, 0, 0) })
 	defer w.ctrl.OnChange(nil)
+	w.ctrl.OnKBMStart(func() { postMessage.Call(hwnd, wmStartInput, 0, 0) })
+	defer w.ctrl.OnKBMStart(nil)
 	done := make(chan error, 1)
 	go func() {
 		done <- w.ctrl.Run(ctx)
@@ -86,7 +93,9 @@ func Run(ctx context.Context, opts bridge.Options) error {
 			}
 			break
 		}
-		translateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		if !w.record.active {
+			translateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		}
 		dispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
 	}
 	w.ctrl.Stop()
@@ -132,10 +141,14 @@ func (w *window) create() (err error) {
 		dwmAttribute.Call(hwnd, 20, uintptr(unsafe.Pointer(&dark)), 4)
 		dwmAttribute.Call(hwnd, 33, uintptr(unsafe.Pointer(&rounded)), 4)
 	}
+	if err = w.hud.create(wc.Instance); err != nil {
+		return err
+	}
 	return nil
 }
 
 func (w *window) destroy() {
+	w.hud.destroy()
 	if w.hwnd != 0 {
 		destroyWindow.Call(w.hwnd)
 	}
@@ -170,10 +183,14 @@ func (w *window) notify(op, flags, icon uintptr, tip, info string) error {
 
 func (w *window) refresh(op uintptr) error {
 	s := w.ctrl.State()
+	w.hud.sync(s, w.closing)
 	if w.visible {
 		invalidate.Call(w.hwnd, 0, 0)
 	}
 	tip := title + " — " + string(s.Status)
+	if s.KBMActive {
+		tip += " · 键鼠接管中 (按 " + s.KBMHotkey + " 退出)"
+	}
 	if s.Console != "" {
 		tip += " · " + s.Console
 	}
@@ -187,6 +204,10 @@ func (w *window) refresh(op uintptr) error {
 		tip += " · 麦克风错误"
 	}
 	info := ""
+	if s.KBMActive && !w.shownInputHint {
+		info = "键鼠已接管 Xbox。按 " + s.KBMHotkey + " 交还电脑，紧急释放请按 Ctrl+Shift+Esc。"
+		w.shownInputHint = true
+	}
 	if s.Status == bridge.Error && s.LastError != w.lastError {
 		info = s.LastError
 		if strings.Contains(info, "login") {
@@ -194,6 +215,10 @@ func (w *window) refresh(op uintptr) error {
 		}
 	}
 	w.lastError = s.LastError
+	if s.KBMError != "" && s.KBMError != w.lastInputError {
+		info = s.KBMError
+	}
+	w.lastInputError = s.KBMError
 	if op == nimModify && tip == w.lastTip && info == "" {
 		return nil
 	}
@@ -219,6 +244,10 @@ func (w *window) show() {
 	invalidate.Call(w.hwnd, 0, 0)
 }
 func (w *window) hide() {
+	if w.record.active {
+		w.recordHotkey(false)
+	}
+	w.inputPressed = false
 	if !w.visible {
 		return
 	}
@@ -242,12 +271,25 @@ func (w *window) act(a action) {
 		w.ctrl.SetMuted(!w.ctrl.Muted())
 	case microphone:
 		w.ctrl.SetMicEnabled(!w.ctrl.MicEnabled())
+	case keyboardMouse:
+		if !w.ctrl.KBMEnabled() {
+			w.hide()
+		}
+		w.ctrl.ToggleKBM()
+	case recordHotkey:
+		if !w.visible {
+			w.show()
+		}
+		w.recordHotkey(!w.record.active)
+	case toggleHUD:
+		w.ctrl.SetKBMHUD(!w.ctrl.KBMHUD())
 	case reconnect:
 		w.ctrl.Reconnect()
 	case devices:
 		w.menu()
 	case quit:
 		w.closing = true
+		w.hud.hide()
 		w.hide()
 		w.ctrl.Stop()
 	}
@@ -287,6 +329,12 @@ func windowProc(hwnd, id, wp, lp uintptr) uintptr {
 		case wmRefresh:
 			w.refresh(nimModify)
 			return 0
+		case wmStartInput:
+			if !w.closing && !w.record.active && !w.menuOpen {
+				w.hide()
+				w.ctrl.SetKBMEnabled(true)
+			}
+			return 0
 		case wmFinished:
 			postQuit.Call(0)
 			return 0
@@ -313,7 +361,14 @@ func windowProc(hwnd, id, wp, lp uintptr) uintptr {
 				postMessage.Call(hwnd, wmShow, 0, 0)
 			}
 			return 0
-		case wmKey:
+		case wmKey, wmKeyUp, wmSysKey, wmSysKeyUp:
+			if w.record.active {
+				w.recordKey(id, wp, lp)
+				return 0
+			}
+			if id != wmKey {
+				break
+			}
 			switch wp {
 			case 27:
 				w.hide()
@@ -336,6 +391,7 @@ func windowProc(hwnd, id, wp, lp uintptr) uintptr {
 			return 0
 		case wmCaptureChanged:
 			w.drag = false
+			w.inputPressed = false
 			invalidate.Call(hwnd, 0, 0)
 		case wmLeave:
 			w.hover = nothing
@@ -362,7 +418,25 @@ func (w *window) toLogical(px, py int) (int, int) {
 
 func (w *window) mouse(id uintptr, x, y int) {
 	a := hit(x, y)
+	// Let Windows finish the initiating click before enabling the hooks.
+	if id == wmLeftUp && w.inputPressed {
+		w.inputPressed = false
+		releaseCapture.Call()
+		if a == keyboardMouse {
+			w.act(a)
+		}
+		return
+	}
 	if id == wmLeftDown {
+		if w.record.active && a != recordHotkey {
+			w.recordHotkey(false)
+			return
+		}
+		if a == keyboardMouse {
+			w.inputPressed = true
+			setCapture.Call(w.hwnd)
+			return
+		}
 		if a == header {
 			releaseCapture.Call()
 			sendMessage.Call(w.hwnd, wmNCLButtonDown, htCaption, 0)

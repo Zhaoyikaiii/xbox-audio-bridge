@@ -7,7 +7,8 @@ import (
 
 const (
 	cardWidth   = 368
-	cardHeight  = 252
+	cardHeight  = 318
+	footerY     = 270
 	sliderLeft  = 70
 	sliderRight = 282
 )
@@ -20,6 +21,9 @@ const (
 	mute
 	slider
 	microphone
+	keyboardMouse
+	recordHotkey
+	toggleHUD
 	devices
 	reconnect
 	quit
@@ -39,7 +43,12 @@ func hit(x, y int) action {
 		}
 	case y >= 138 && y < 193 && x >= 16 && x < 352:
 		return microphone
-	case y >= 204 && y < 240:
+	case y >= 201 && y < 256 && x >= 16 && x < 352:
+		if x >= 224 && x < 283 && y < 233 {
+			return recordHotkey
+		}
+		return keyboardMouse
+	case y >= footerY && y < footerY+36:
 		if x >= 16 && x < 216 {
 			return devices
 		}

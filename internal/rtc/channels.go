@@ -13,14 +13,15 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
+// ErrConsoleDisconnected indicates the Xbox console explicitly ended the remote session.
+var ErrConsoleDisconnected = errors.New("console ended the stream")
+
 const handshake = `{"type":"Handshake","version":"messageV1","id":"be0bfc6d-1e83-4c8a-90ed-fa8601c5a179","cv":"0"}`
 
 var authorization = []string{
 	`{"message":"authorizationRequest","accessKey":"4BDB3609-C1F1-4195-9B37-FEFF45DA8B8E"}`,
 	// Greenlight's add/remove notifications end with no remote gamepad.
-	// No button, stick, keyboard or pointer reports are ever sent.
-	`{"message":"gamepadChanged","gamepadIndex":0,"wasAdded":true}`,
-	`{"message":"gamepadChanged","gamepadIndex":0,"wasAdded":false}`,
+	addGamepad, removeGamepad,
 }
 
 var settings = []struct{ path, content string }{
@@ -54,6 +55,13 @@ type channels struct {
 	start                           time.Time
 	control, input, ack, configured bool
 	send                            func(string, []byte) error
+	attached                        bool
+	nativeAttached                  bool
+	remoteAttached                  bool
+	sequence                        uint32
+	frame                           [38]byte
+	mouseFrame                      [33]byte
+	keyFrame                        [18]byte
 }
 
 func (c *channels) opened(label string) error {
@@ -82,7 +90,6 @@ func (c *channels) configure() error {
 	if c.configured || !c.ack || !c.control || !c.input {
 		return nil
 	}
-	c.configured = true
 	for _, data := range authorization {
 		if err := c.send("control", []byte(data)); err != nil {
 			return err
@@ -96,6 +103,7 @@ func (c *channels) configure() error {
 			return err
 		}
 	}
+	c.configured = true
 	return nil
 }
 
@@ -116,7 +124,7 @@ func (c *channels) receive(b []byte) error {
 			if err := c.sendMessage(message{Type: "TransactionComplete", ID: m.ID, Content: `""`}); err != nil {
 				return err
 			}
-			return errors.New("console ended the stream")
+			return ErrConsoleDisconnected
 		case "/streaming/systemUi/messages/ShowMessageDialog":
 			// Never automatically confirm remote dialogs.
 			return c.sendMessage(message{Type: "TransactionComplete", ID: m.ID, Content: `{"Result":1}`})
@@ -127,10 +135,12 @@ func (c *channels) receive(b []byte) error {
 
 func (p *Peer) createChannels() error {
 	dc := make(map[string]*webrtc.DataChannel)
-	c := &channels{start: time.Now(), send: func(label string, b []byte) error {
+	c := &p.channels
+	c.start = time.Now()
+	c.send = func(label string, b []byte) error {
 		// Greenlight uses TextEncoder: even JSON is a binary SCTP message.
 		return dc[label].Send(b)
-	}}
+	}
 	for _, spec := range []struct{ label, protocol string }{{"chat", "chatV1"}, {"control", "controlV1"}, {"input", "1.0"}, {"message", "messageV1"}} {
 		ordered := true
 		d, err := p.pc.CreateDataChannel(spec.label, &webrtc.DataChannelInit{Ordered: &ordered, Protocol: &spec.protocol})
@@ -142,7 +152,12 @@ func (p *Peer) createChannels() error {
 			p.log("channel open: %s", spec.label)
 			p.fail(c.opened(spec.label))
 		})
-		if spec.label == "message" || spec.label == "control" {
+		switch spec.label {
+		case "input":
+			// Losing only the optional input stream need not restart audio.
+			d.OnClose(p.inputLost)
+			d.OnError(func(error) { p.inputLost() })
+		case "message", "control":
 			d.OnClose(func() { p.fail(fmt.Errorf("%s channel closed", spec.label)) })
 			d.OnError(p.fail)
 		}

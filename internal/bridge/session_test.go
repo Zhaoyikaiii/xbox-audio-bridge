@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"xbox-audio-bridge/internal/audio"
+	"xbox-audio-bridge/internal/rtc"
 	"xbox-audio-bridge/internal/xhome"
 )
 
@@ -55,5 +57,17 @@ func TestCancelDeletesSession(t *testing.T) {
 	conn := &connection{service: &xhome.Client{HTTP: srv.Client(), Base: srv.URL, Bearer: func(context.Context, bool) (string, error) { return "test", nil }}, console: xhome.Console{ID: "123", Name: "Mock Xbox"}}
 	if err := b.session(ctx, conn); err == nil || !deleted.Load() {
 		t.Fatalf("delete=%v err=%v", deleted.Load(), err)
+	}
+}
+
+func TestIsConsoleEnded(t *testing.T) {
+	if !isConsoleEnded(rtc.ErrConsoleDisconnected) {
+		t.Fatal("expected ErrConsoleDisconnected to skip reconnect")
+	}
+	if !isConsoleEnded(fmt.Errorf("keepalive: %w", xhome.ErrSessionEnded)) {
+		t.Fatal("expected ErrSessionEnded to skip reconnect")
+	}
+	if isConsoleEnded(errors.New("temporary udp drop")) {
+		t.Fatal("ordinary network error should still allow reconnect")
 	}
 }

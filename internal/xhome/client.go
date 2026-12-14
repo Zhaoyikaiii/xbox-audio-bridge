@@ -14,6 +14,9 @@ import (
 	"xbox-audio-bridge/internal/transport"
 )
 
+// ErrSessionEnded indicates the Xbox console or xHome service closed the session.
+var ErrSessionEnded = errors.New("xHome session ended")
+
 type Client struct {
 	HTTP         *http.Client
 	Base         string
@@ -158,7 +161,7 @@ func (s *Session) Keepalive(ctx context.Context) error {
 		return err
 	}
 	if res.Code == "SessionNotActive" || res.Code == "SessionNotFound" {
-		return fmt.Errorf("xHome: %s", res.Code)
+		return fmt.Errorf("%w (%s)", ErrSessionEnded, res.Code)
 	}
 	return nil
 }

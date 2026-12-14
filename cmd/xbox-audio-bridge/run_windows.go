@@ -23,7 +23,7 @@ func controls(ctx context.Context, cancel context.CancelFunc, b *bridge.Controll
 	if windows.GetConsoleMode(h, &mode) != nil || windows.SetConsoleMode(h, (mode|windows.ENABLE_PROCESSED_INPUT)&^(windows.ENABLE_LINE_INPUT|windows.ENABLE_ECHO_INPUT)) != nil {
 		return func() {}
 	}
-	fmt.Println("m mute   v microphone   +/- volume   s stats   q quit")
+	fmt.Println("k keyboard/mouse   m mute   v microphone   +/- volume   s stats   q quit")
 	go func() {
 		for ctx.Err() == nil {
 			var key uint16
@@ -32,6 +32,8 @@ func controls(ctx context.Context, cancel context.CancelFunc, b *bridge.Controll
 				return
 			}
 			switch key {
+			case 'k', 'K':
+				b.ToggleKBM()
 			case 'q', 'Q', 3:
 				cancel()
 				return

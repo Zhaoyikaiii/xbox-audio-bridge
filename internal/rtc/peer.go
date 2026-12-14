@@ -28,12 +28,15 @@ type Peer struct {
 	mic        microphone
 	MicChanged chan struct{}
 	Connected  chan struct{}
+	InputLost  chan struct{}
+	channels   channels
 }
 
 type Counters struct {
 	Audio, Lost, Late, Invalid, Decoded, Video, VideoBytes atomic.Uint64
 	MicActive                                              atomic.Bool
 	MicPacketsSent                                         atomic.Uint64
+	GamepadPacketsSent                                     atomic.Uint64
 	micError                                               atomic.Pointer[string]
 }
 
@@ -43,6 +46,13 @@ func (p *Peer) fail(err error) {
 	}
 	select {
 	case p.Errors <- err:
+	default:
+	}
+}
+
+func (p *Peer) inputLost() {
+	select {
+	case p.InputLost <- struct{}{}:
 	default:
 	}
 }
@@ -85,6 +95,7 @@ func New(ring *audio.Ring, log func(string, ...any)) (*Peer, error) {
 	}
 	p := &Peer{pc: pc, ring: ring, log: log, Errors: make(chan error, 1)}
 	p.Connected = make(chan struct{}, 1)
+	p.InputLost = make(chan struct{}, 1)
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 		log("WebRTC: %s", s)
 		if s == webrtc.PeerConnectionStateConnected {
@@ -92,6 +103,11 @@ func New(ring *audio.Ring, log func(string, ...any)) (*Peer, error) {
 			case p.Connected <- struct{}{}:
 			default:
 			}
+		}
+		if s == webrtc.PeerConnectionStateDisconnected {
+			// A temporary ICE interruption must release local input even if
+			// audio can recover without restarting the session.
+			p.inputLost()
 		}
 		if s == webrtc.PeerConnectionStateFailed || s == webrtc.PeerConnectionStateClosed {
 			p.fail(fmt.Errorf("WebRTC %s", s))
@@ -190,6 +206,7 @@ func (p *Peer) Connect(ctx context.Context, sig Signaling) error {
 }
 
 func (p *Peer) Close() error {
+	p.SetGamepadAttached(false)
 	p.mic.mu.Lock()
 	p.mic.closed = true
 	p.mic.stop()

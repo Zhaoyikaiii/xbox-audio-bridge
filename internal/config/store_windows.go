@@ -95,11 +95,16 @@ func (s Store) Save(t Tokens) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(s.Path)
+	return writeFile(s.Path, raw)
+}
+
+func writeFile(path string, raw []byte) error {
+	dir := filepath.Dir(path)
+	var err error
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".tokens-*")
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
 	}
@@ -114,5 +119,5 @@ func (s Store) Save(t Tokens) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), s.Path)
+	return os.Rename(f.Name(), path)
 }

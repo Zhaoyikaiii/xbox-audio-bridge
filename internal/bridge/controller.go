@@ -12,10 +12,15 @@ import (
 	"sync"
 
 	"xbox-audio-bridge/internal/audio"
+	"xbox-audio-bridge/internal/config"
+	"xbox-audio-bridge/internal/kbm"
 	"xbox-audio-bridge/internal/rtc"
 )
 
 type Options struct {
+	Hotkey, KBMMode                      string
+	KBMHUDSet, KBMHUD                    bool
+	MouseSensitivity                     float64
 	Console, Device, MicDevice, Proxy    string
 	Volume                               float64
 	Buffer                               int
@@ -33,6 +38,10 @@ func Parse(args []string, tray bool) (Options, error) {
 	fs.StringVar(&o.Device, "device", "", "output name or 1-based index (default Windows device)")
 	fs.StringVar(&o.MicDevice, "mic-device", "", "microphone name or 1-based index (default Windows device)")
 	fs.StringVar(&o.Proxy, "proxy", "", "HTTP(S) or SOCKS5 proxy URL, defaults to environment")
+	fs.StringVar(&o.Hotkey, "hotkey", "", "save global keyboard/mouse toggle (default Ctrl+Alt+X)")
+	fs.StringVar(&o.KBMMode, "kbm-mode", "", "save keyboard/mouse mode: native (default) or gamepad")
+	fs.BoolVar(&o.KBMHUD, "kbm-hud", true, "save floating shortcut overlay while keyboard/mouse is active")
+	fs.Float64Var(&o.MouseSensitivity, "mouse-sens", 0, "save mouse sensitivity (0.2-3.0, default 1.0)")
 	fs.IntVar(&o.Buffer, "buffer-ms", 30, "PCM queue cap in milliseconds (10-250)")
 	fs.Float64Var(&o.Volume, "volume", 1, "gain from 0 to 2")
 	fs.BoolVar(&o.Mic, "mic", false, "enable voice after connecting (default off)")
@@ -48,7 +57,31 @@ func Parse(args []string, tray bool) (Options, error) {
 	if o.Volume < 0 || o.Volume > 2 || math.IsNaN(o.Volume) || o.Buffer < 10 || o.Buffer > 250 {
 		return o, errors.New("--volume must be 0..2 and --buffer-ms must be 10..250")
 	}
-	return o, nil
+	var parseErr error
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "hotkey":
+			h, err := kbm.ParseHotkey(o.Hotkey)
+			if err != nil {
+				parseErr = fmt.Errorf("--hotkey: %w", err)
+			}
+			o.Hotkey = h.String()
+		case "kbm-mode":
+			switch o.KBMMode {
+			case config.KBMModeNative, config.KBMModeGamepad:
+			default:
+				parseErr = fmt.Errorf("--kbm-mode must be %q or %q", config.KBMModeNative, config.KBMModeGamepad)
+			}
+		case "kbm-hud":
+			o.KBMHUDSet = true
+		case "mouse-sens":
+			if math.IsNaN(o.MouseSensitivity) || math.IsInf(o.MouseSensitivity, 0) {
+				parseErr = errors.New("invalid --mouse-sens")
+			}
+			o.MouseSensitivity = config.ClampSensitivity(o.MouseSensitivity)
+		}
+	})
+	return o, parseErr
 }
 
 type Status string
@@ -62,6 +95,10 @@ const (
 )
 
 type State struct {
+	KBMEnabled, KBMActive, KBMHUD               bool
+	KBMHotkey, KBMMode, KBMError                string
+	MouseSensitivity                            float64
+	GamepadPacketsSent                          uint64
 	Status                                      Status
 	Console, OutputName, LastError, MicError    string
 	MicActive, MicEnabled, Muted                bool
@@ -70,6 +107,8 @@ type State struct {
 }
 
 type Controller struct {
+	input                         inputControl
+	onKBMStart                    func()
 	opts                          Options
 	levels                        audio.Levels
 	ctx                           context.Context
@@ -90,6 +129,7 @@ func New(o Options) *Controller {
 		state:      State{Status: Disconnected, Console: o.Console, MicEnabled: o.Mic},
 		outputWake: make(chan struct{}, 1), micWake: make(chan struct{}, 1), statsKey: make(chan struct{}, 1)}
 	b.levels.Set(float32(o.Volume))
+	b.loadPreferences()
 	return b
 }
 
@@ -110,6 +150,7 @@ func (b *Controller) State() State {
 	if c := b.counters; c != nil {
 		s.MicActive = c.MicActive.Load()
 		s.MicPacketsSent = c.MicPacketsSent.Load()
+		s.GamepadPacketsSent = c.GamepadPacketsSent.Load()
 		s.AudioPackets, s.Lost, s.Decoded = c.Audio.Load(), c.Lost.Load(), c.Decoded.Load()
 	}
 	return s
@@ -135,8 +176,12 @@ func signal(ch chan struct{}) {
 	}
 }
 func (b *Controller) Report() { signal(b.statsKey) }
-func (b *Controller) Stop()   { b.stop() }
+func (b *Controller) Stop() {
+	b.stop()
+	b.dropInput()
+}
 func (b *Controller) Reconnect() {
+	b.dropInput()
 	b.mu.Lock()
 	if b.attemptCancel != nil {
 		b.attemptCancel()
