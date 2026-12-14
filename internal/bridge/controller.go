@@ -1,0 +1,252 @@
+// Package bridge owns the lifetime of a remote session and its local devices.
+// All UI callbacks run outside the controller lock, never on the RTP path.
+package bridge
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"math"
+	"os"
+	"sync"
+
+	"xbox-audio-bridge/internal/audio"
+	"xbox-audio-bridge/internal/rtc"
+)
+
+type Options struct {
+	Console, Device, MicDevice, Proxy    string
+	Volume                               float64
+	Buffer                               int
+	Mic, Stats, Verbose, Reconnect, Tray bool
+}
+
+func Parse(args []string, tray bool) (Options, error) {
+	o := Options{Tray: tray}
+	name := "run"
+	if tray {
+		name = "tray"
+	}
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.StringVar(&o.Console, "console", "", "console ID or exact name")
+	fs.StringVar(&o.Device, "device", "", "output name or 1-based index (default Windows device)")
+	fs.StringVar(&o.MicDevice, "mic-device", "", "microphone name or 1-based index (default Windows device)")
+	fs.StringVar(&o.Proxy, "proxy", "", "HTTP(S) or SOCKS5 proxy URL, defaults to environment")
+	fs.IntVar(&o.Buffer, "buffer-ms", 30, "PCM queue cap in milliseconds (10-250)")
+	fs.Float64Var(&o.Volume, "volume", 1, "gain from 0 to 2")
+	fs.BoolVar(&o.Mic, "mic", false, "enable voice after connecting (default off)")
+	fs.BoolVar(&o.Stats, "stats", false, "print statistics every five seconds")
+	fs.BoolVar(&o.Verbose, "verbose", false, "log session and channel progress")
+	fs.BoolVar(&o.Reconnect, "reconnect", true, "retry dropped sessions with backoff")
+	if err := fs.Parse(args); err != nil {
+		return o, err
+	}
+	if fs.NArg() != 0 {
+		return o, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if o.Volume < 0 || o.Volume > 2 || math.IsNaN(o.Volume) || o.Buffer < 10 || o.Buffer > 250 {
+		return o, errors.New("--volume must be 0..2 and --buffer-ms must be 10..250")
+	}
+	return o, nil
+}
+
+type Status string
+
+const (
+	Connecting   Status = "连接中"
+	Connected    Status = "已连接"
+	Reconnecting Status = "重连中"
+	Error        Status = "连接失败"
+	Disconnected Status = "已断开"
+)
+
+type State struct {
+	Status                                      Status
+	Console, OutputName, LastError, MicError    string
+	MicActive, MicEnabled, Muted                bool
+	Volume                                      float64
+	MicPacketsSent, AudioPackets, Lost, Decoded uint64
+}
+
+type Controller struct {
+	opts                          Options
+	levels                        audio.Levels
+	ctx                           context.Context
+	stop                          context.CancelFunc
+	mu                            sync.Mutex
+	state                         State
+	counters                      *rtc.Counters
+	output, micDevice             string
+	onChange                      func()
+	attemptCancel, micCancel      context.CancelFunc
+	outputWake, micWake, statsKey chan struct{}
+	micRevision                   uint64
+}
+
+func New(o Options) *Controller {
+	ctx, stop := context.WithCancel(context.Background())
+	b := &Controller{opts: o, ctx: ctx, stop: stop, output: o.Device, micDevice: o.MicDevice,
+		state:      State{Status: Disconnected, Console: o.Console, MicEnabled: o.Mic},
+		outputWake: make(chan struct{}, 1), micWake: make(chan struct{}, 1), statsKey: make(chan struct{}, 1)}
+	b.levels.Set(float32(o.Volume))
+	return b
+}
+
+func (b *Controller) OnChange(fn func()) { b.mu.Lock(); b.onChange = fn; b.mu.Unlock() }
+func (b *Controller) notify() {
+	b.mu.Lock()
+	f := b.onChange
+	b.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+func (b *Controller) State() State {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.state
+	s.Volume, s.Muted = b.Volume(), b.Muted()
+	if c := b.counters; c != nil {
+		s.MicActive = c.MicActive.Load()
+		s.MicPacketsSent = c.MicPacketsSent.Load()
+		s.AudioPackets, s.Lost, s.Decoded = c.Audio.Load(), c.Lost.Load(), c.Decoded.Load()
+	}
+	return s
+}
+func (b *Controller) Volume() float64 { return float64(b.levels.Volume()) }
+func (b *Controller) SetVolume(v float64) {
+	if math.IsNaN(v) {
+		return
+	}
+	b.levels.Set(float32(v))
+	b.notify()
+}
+func (b *Controller) Muted() bool          { return b.levels.Muted() }
+func (b *Controller) SetMuted(m bool)      { b.levels.SetMuted(m); b.notify() }
+func (b *Controller) MicEnabled() bool     { b.mu.Lock(); defer b.mu.Unlock(); return b.state.MicEnabled }
+func (b *Controller) OutputDevice() string { b.mu.Lock(); defer b.mu.Unlock(); return b.output }
+func (b *Controller) MicDevice() string    { b.mu.Lock(); defer b.mu.Unlock(); return b.micDevice }
+
+func signal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+func (b *Controller) Report() { signal(b.statsKey) }
+func (b *Controller) Stop()   { b.stop() }
+func (b *Controller) Reconnect() {
+	b.mu.Lock()
+	if b.attemptCancel != nil {
+		b.attemptCancel()
+	}
+	b.mu.Unlock()
+}
+
+func (b *Controller) SetOutputDevice(name string) error {
+	ds, err := audio.Devices()
+	if err != nil {
+		return err
+	}
+	d, err := audio.Select(ds, name)
+	if err != nil {
+		return err
+	}
+	if name != "" {
+		name = d.ID
+	}
+	b.mu.Lock()
+	b.output, b.state.OutputName = name, d.Name
+	signal(b.outputWake)
+	b.mu.Unlock()
+	b.notify()
+	return nil
+}
+func (b *Controller) SetMicDevice(name string) error {
+	if name != "" {
+		ds, err := audio.InputDevices()
+		if err != nil {
+			return err
+		}
+		d, err := audio.Select(ds, name)
+		if err != nil {
+			return err
+		}
+		name = d.ID
+	}
+	b.mu.Lock()
+	b.micDevice = name
+	b.changeMicLocked(b.state.MicEnabled)
+	b.mu.Unlock()
+	b.notify()
+	return nil
+}
+
+// SetMicEnabled updates the requested setting immediately. The worker reports
+// actual capture and failures separately via State and OnChange so the UI
+// remains usable (including OFF) while the first chat SDP is in flight.
+func (b *Controller) SetMicEnabled(enabled bool) error {
+	b.mu.Lock()
+	if enabled && b.ctx.Err() != nil {
+		b.mu.Unlock()
+		return context.Canceled
+	}
+	b.changeMicLocked(enabled)
+	b.mu.Unlock()
+	b.notify()
+	return nil
+}
+func (b *Controller) changeMicLocked(enabled bool) {
+	b.state.MicEnabled = enabled
+	b.state.MicError = ""
+	b.micRevision++
+	if b.micCancel != nil {
+		b.micCancel()
+	}
+	signal(b.micWake)
+}
+
+func (b *Controller) micLoop(ctx context.Context, p *rtc.Peer) {
+	defer p.SetMicEnabled(context.Background(), false, "")
+	signal(b.micWake)
+	var applied uint64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-b.micWake:
+			b.mu.Lock()
+			setup, cancel := context.WithCancel(ctx)
+			b.micCancel = cancel
+			enabled, device := b.state.MicEnabled, b.micDevice
+			applied = b.micRevision
+			b.mu.Unlock()
+			err := p.SetMicEnabled(setup, enabled, device)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				b.micFailure(applied, err.Error())
+			}
+		case <-p.MicChanged:
+			if msg := p.Stats.LastMicError(); msg != "" && !p.Stats.MicActive.Load() {
+				b.micFailure(applied, msg)
+			} else {
+				if p.Stats.MicActive.Load() {
+					fmt.Println("Microphone live.")
+				}
+				b.notify()
+			}
+		}
+	}
+}
+func (b *Controller) micFailure(rev uint64, msg string) {
+	b.mu.Lock()
+	if b.micRevision != rev || !b.state.MicEnabled {
+		b.mu.Unlock()
+		return
+	}
+	b.state.MicError, b.state.MicEnabled = msg, false
+	b.mu.Unlock()
+	fmt.Fprintln(os.Stderr, "Microphone:", msg)
+	b.notify()
+}

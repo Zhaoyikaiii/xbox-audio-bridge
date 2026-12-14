@@ -1,0 +1,119 @@
+package bridge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"xbox-audio-bridge/internal/config"
+	"xbox-audio-bridge/internal/transport"
+	"xbox-audio-bridge/internal/xal"
+	"xbox-audio-bridge/internal/xhome"
+)
+
+type connection struct {
+	console  xhome.Console
+	service  *xhome.Client
+	transfer func(context.Context) (string, error)
+}
+
+func Consoles(ctx context.Context, auth xal.Client) ([]xhome.Console, error) {
+	list, _, err := resolve(ctx, auth, nil)
+	return list, err
+}
+
+func resolve(ctx context.Context, auth xal.Client, o *Options) ([]xhome.Console, *connection, error) {
+	tokens, err := auth.Credentials(ctx, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Chat SDP can race keepalive. Serialize refreshes and token rotation.
+	var tokenMu sync.Mutex
+	service := &xhome.Client{HTTP: auth.HTTP, Base: tokens.BaseURI, Bearer: func(ctx context.Context, force bool) (string, error) {
+		tokenMu.Lock()
+		defer tokenMu.Unlock()
+		if force || !tokens.Valid(time.Now()) {
+			fresh, err := auth.Credentials(ctx, force)
+			if err != nil {
+				return "", err
+			}
+			tokens = fresh
+		}
+		return tokens.GS, nil
+	}}
+	list, err := service.Consoles(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(list) == 0 {
+		return nil, nil, errors.New("no consoles found, enable Remote Play and check the account")
+	}
+
+	if o == nil {
+		return list, nil, nil
+	}
+	console, err := choose(list, o.Console, tokens.LastConsole)
+	if err != nil {
+		return nil, nil, err
+	}
+	if tokens.LastConsole != console.ID {
+		tokens.LastConsole = console.ID
+		if err = auth.Store.Save(tokens); err != nil {
+			return nil, nil, err
+		}
+	}
+	return list, &connection{console: console, service: service, transfer: func(ctx context.Context) (string, error) {
+		tokenMu.Lock()
+		refresh := tokens.Refresh
+		tokenMu.Unlock()
+		return auth.Transfer(ctx, refresh)
+	}}, nil
+}
+
+func (b *Controller) connect(ctx context.Context) (*connection, error) {
+	store, err := config.Default()
+	if err != nil {
+		return nil, err
+	}
+	client, err := transport.Client(b.opts.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	_, conn, err := resolve(ctx, xal.Client{HTTP: client, Store: store}, &b.opts)
+	if err != nil {
+		client.CloseIdleConnections()
+	}
+	return conn, err
+}
+
+func choose(list []xhome.Console, name, last string) (xhome.Console, error) {
+	if name == "" {
+		if len(list) == 1 {
+			return list[0], nil
+		}
+		for _, c := range list {
+			if last != "" && c.ID == last {
+				return c, nil
+			}
+		}
+		return xhome.Console{}, errors.New("multiple consoles, choose --console ID from consoles")
+	}
+	for _, c := range list {
+		if strings.EqualFold(name, c.ID) {
+			return c, nil
+		}
+	}
+	var matches []xhome.Console
+	for _, c := range list {
+		if strings.EqualFold(name, c.Name) {
+			matches = append(matches, c)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	return xhome.Console{}, fmt.Errorf("no unique console %q, specify an ID from consoles", name)
+}
