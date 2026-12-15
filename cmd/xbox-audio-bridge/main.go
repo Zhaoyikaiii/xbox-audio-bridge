@@ -8,15 +8,20 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
 	"xbox-audio-bridge/internal/audio"
 	"xbox-audio-bridge/internal/bridge"
 	"xbox-audio-bridge/internal/config"
+	"xbox-audio-bridge/internal/release"
 	"xbox-audio-bridge/internal/transport"
 	"xbox-audio-bridge/internal/xal"
 )
+
+// Set from the GitHub Release tag when packaging.
+var version = "dev"
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -52,7 +57,15 @@ func execute(ctx context.Context, args []string) error {
 	case "-h", "--help", "help":
 		fmt.Println(help)
 		return nil
-	case "run":
+	case "version", "--version":
+		if len(args) > 1 {
+			return fmt.Errorf("unexpected argument %q", args[1])
+		}
+		fmt.Println(version)
+		return nil
+	case "update":
+		return update(ctx, args[1:])
+	case "run", "start":
 		opts, err := bridge.Parse(args[1:], false)
 		if err != nil {
 			return err
@@ -63,6 +76,20 @@ func execute(ctx context.Context, args []string) error {
 		}
 		if _, err := audio.Select(ds, opts.Device); err != nil {
 			return err
+		}
+		if cmd == "start" {
+			store, err := config.Default()
+			if err != nil {
+				return err
+			}
+			switch _, err := store.Load(); {
+			case errors.Is(err, os.ErrNotExist):
+				if err := execute(ctx, []string{"login", "--proxy", opts.Proxy}); err != nil {
+					return err
+				}
+			case err != nil:
+				return fmt.Errorf("load credentials (run login to sign in again): %w", err)
+			}
 		}
 		return run(ctx, bridge.New(opts))
 	case "login", "consoles", "devices":
@@ -133,6 +160,45 @@ func execute(ctx context.Context, args []string) error {
 	}
 	for _, c := range list {
 		fmt.Printf("%s  %s  %s  %s\n", c.Name, c.ID, c.Model, c.Power)
+	}
+	return nil
+}
+
+func update(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("update", flag.ContinueOnError)
+	check := fs.Bool("check", false, "check the latest release tag without installing it")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	client := release.NewClient()
+	if *check {
+		tag, newer, err := client.Available(ctx, version)
+		if err != nil {
+			return err
+		}
+		if newer {
+			fmt.Printf("Update available: %s → %s. Run xbox-audio-bridge update to install it.\n", version, tag)
+		} else {
+			fmt.Printf("Installed: %s. Latest release: %s.\n", version, tag)
+		}
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		return err
+	}
+	tag, installed, err := client.Update(ctx, exe, version)
+	if err != nil {
+		return err
+	}
+	if installed {
+		fmt.Printf("Updated %s → %s. Start a new session to use the updated version.\n", version, tag)
+	} else {
+		fmt.Printf("Installed: %s. Latest release: %s.\n", version, tag)
 	}
 	return nil
 }
