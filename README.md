@@ -1,6 +1,6 @@
 # xboxpipe
 
-Play Xbox game audio on your PC or Mac over your local network using Xbox Remote Play. Video stays on HDMI, and your controller can stay connected to the console. The microphone is off by default.
+Play Xbox game audio on your PC or Mac over your local network using Xbox Remote Play. Video stays on HDMI, and your controller can stay connected to the console. The microphone starts off on first use.
 
 ## Install
 
@@ -30,6 +30,41 @@ To switch from `xbox-audio-bridge`, run the installer above. xboxpipe can read y
 - While streaming, press `v` to toggle the mic, `m` to mute, `+` or `-` to adjust volume, and `q` to quit.
 - On Windows, open `xboxpipe-tray.exe` after signing in. Press `Ctrl+Alt+X` to toggle keyboard and mouse control and `Ctrl+Shift+Esc` to release it immediately.
 - Run `update` to install the latest release or `update --check` to check for it. Restart the Windows tray app after an update.
+
+### Saved settings
+
+xboxpipe remembers volume, mute and microphone state across restarts. If you leave the microphone on, it will turn on again when the next session connects. Use `--mic=false` to start with it off and save that choice. An explicit `--volume` overrides the saved volume, including `--volume=0`.
+
+The Windows tray and CLI share `%APPDATA%\xbox-audio-bridge\settings.json`. Your toggle shortcut, mouse sensitivity, keyboard mode, HUD and Xbox key mapping are saved there too. Keyboard and mouse capture always starts off.
+
+### Xbox key mapping on Windows
+
+Right-click the tray icon and choose **Xbox 按键映射**. The mapping applies to Xbox input in both native and virtual gamepad modes. Windows shortcuts, including the capture toggle and emergency release, keep using your Windows layout.
+
+While capture is active, **延迟** on the HUD shows the latest network round-trip time to the Xbox in milliseconds. The HUD checks once a second and shows `-- ms` while waiting for a sample. This measures the Remote Play connection only. Game server latency and audio buffering are separate.
+
+| Tray option | `--xbox-keymap` | Behavior |
+| --- | --- | --- |
+| 自动 | `auto` | Restore physical left Ctrl and Caps Lock if Windows swaps them through Scancode Map. Otherwise follow Windows. |
+| 跟随 Windows | `windows` | Send Windows key assignments unchanged. |
+| 交换左 Ctrl 和 Caps Lock | `swap` | Swap left Ctrl and Caps Lock for Xbox. |
+| 两个键都发送 Ctrl | `ctrl` | Make both keys act as Ctrl. |
+
+For custom bindings, pass comma-separated Windows-to-Xbox key pairs such as `--xbox-keymap="CapsLock=LeftCtrl,LeftCtrl=Tab"`. Pairs apply simultaneously. Custom mappings replace automatic detection. Use `--xbox-keymap=auto` to restore it.
+
+### Console status on Windows
+
+The Xbox button glows white when connected, turns gray when the stream ends or the console reports sleep or shutdown, and lights up red on a connection or power error. A gray light alone does not confirm that the console is off. The panel shows free space and the same round-trip latency as the HUD.
+
+Tap the lit Xbox button for power state, storage usage, remote management, streaming, media playback and audio packet loss. Tap again or press Esc to return. The top-right buttons reconnect and exit. Click the device name to select an audio output or use the menu button for more options. While connected, the open panel refreshes console information every 30 seconds and streaming statistics every second. A failed status check leaves the stream running.
+
+### Sleep and wake on Windows
+
+On the Xbox, enable Remote features and choose **Settings → General → Power options → Sleep**. Set active hours to cover the times you want to wake it remotely. Energy-saving shutdown prevents remote wake.
+
+Save your game first. Choose **让 Xbox 睡眠** from the tray menu or hold the lit Xbox button for **1.5 seconds**. A green ring fills during the hold. Release early, move outside the button, or press Esc to cancel. Selecting the menu item or completing the hold sends the request immediately without a confirmation dialog. The tray disconnects the stream and sends the normal Xbox power-off command. The console's power settings determine whether it sleeps. Automatic reconnect stays paused, even if the command cannot be confirmed.
+
+Tap the gray Xbox button on the paused panel or choose **唤醒并连接 Xbox** from the tray menu to resume. Keyboard and mouse capture still requires your toggle shortcut. Quitting the tray alone leaves console power unchanged.
 
 ## Connection diagnostics
 

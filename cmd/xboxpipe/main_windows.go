@@ -28,6 +28,7 @@ Usage:
       [--volume 1.0] [--buffer-ms 30] [--proxy URL] [--stats] [--verbose]
       [--reconnect=true] [--mic] [--mic-device NAME_OR_INDEX]
       [--hotkey Ctrl+Alt+X] [--kbm-mode native|gamepad] [--kbm-hud=true] [--mouse-sens 1.0]
+      [--xbox-keymap auto|windows|swap|ctrl|CapsLock=LeftCtrl,LeftCtrl=Tab]
   xboxpipe tray [same options as run]
 
 Run login once (uses Microsoft device code by default), enable Remote Play on your Xbox, then run the bridge.
@@ -35,7 +36,8 @@ Output and input devices are numbered separately from 1. * marks each Windows de
 Only HTTP signaling uses proxy settings. ICE uses direct UDP.
 Live keys: k keyboard/mouse   v microphone   m mute   +/- volume   s stats   q quit   Ctrl+C stop
 Keyboard/mouse starts OFF (default native mode). Global toggle Ctrl+Alt+X. Emergency release Ctrl+Shift+Esc.
---hotkey, --kbm-mode, --kbm-hud and --mouse-sens (0.2 to 3.0) save your preferences for run and tray.
+Volume, mute and microphone settings are remembered. Use --mic=false to turn the microphone off.
+--hotkey, --kbm-mode, --kbm-hud, --xbox-keymap and --mouse-sens (0.2 to 3.0) save your preferences for run and tray.
 Use a command with --help for details.`
 
 const credentialProtection = "Windows DPAPI"

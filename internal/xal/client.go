@@ -243,21 +243,15 @@ func (c Client) Credentials(ctx context.Context, force bool) (config.Tokens, err
 	if err != nil || t.Refresh == "" {
 		return t, errors.New("invalid credentials, run login")
 	}
-	user, err := c.oauth(ctx, url.Values{"client_id": {appID}, "grant_type": {"refresh_token"}, "refresh_token": {t.Refresh}, "scope": {scope}})
+	access, err := c.refreshAccess(ctx, &t)
 	if err != nil {
-		return t, fmt.Errorf("refresh failed (run login if expired): %w", err)
-	}
-	if user.Refresh != "" && user.Refresh != t.Refresh {
-		t.Refresh = user.Refresh
-		if err = c.Store.Save(t); err != nil {
-			return t, err
-		}
+		return t, err
 	}
 	device, err := c.device(ctx, k)
 	if err != nil {
 		return t, err
 	}
-	err = c.authorize(ctx, k, &t, user.Access, device, "")
+	err = c.authorize(ctx, k, &t, access, device, "")
 	return t, err
 }
 

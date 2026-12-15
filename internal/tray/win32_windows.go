@@ -41,6 +41,7 @@ var (
 	showWindow       = user.NewProc("ShowWindow")
 	setLayeredAttr   = user.NewProc("SetLayeredWindowAttributes")
 	setCapture       = user.NewProc("SetCapture")
+	getCapture       = user.NewProc("GetCapture")
 	releaseCapture   = user.NewProc("ReleaseCapture")
 	trackMouse       = user.NewProc("TrackMouseEvent")
 	notifyIcon       = shell.NewProc("Shell_NotifyIconW")
@@ -52,10 +53,12 @@ var (
 	destroyMenu      = user.NewProc("DestroyMenu")
 	trackMenu        = user.NewProc("TrackPopupMenu")
 	invalidate       = user.NewProc("InvalidateRect")
+	setTimer         = user.NewProc("SetTimer")
+	killTimer        = user.NewProc("KillTimer")
+	systemParameters = user.NewProc("SystemParametersInfoW")
 	beginPaint       = user.NewProc("BeginPaint")
 	endPaint         = user.NewProc("EndPaint")
 	drawText         = user.NewProc("DrawTextW")
-	drawIcon         = user.NewProc("DrawIconEx")
 	createDC         = gdi.NewProc("CreateCompatibleDC")
 	deleteDC         = gdi.NewProc("DeleteDC")
 	createDIB        = gdi.NewProc("CreateDIBSection")
@@ -79,6 +82,7 @@ const (
 	wmKeyUp          = 0x0101
 	wmSysKey         = 0x0104
 	wmSysKeyUp       = 0x0105
+	wmTimer          = 0x0113
 	htCaption        = 2
 	wmMoveMouse      = 0x0200
 	wmLeftDown       = 0x0201

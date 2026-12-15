@@ -103,6 +103,9 @@ func TestLocalPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
+	if p.NetworkRTT() != 0 {
+		t.Fatal("unexpected latency before ICE connected")
+	}
 	if err = p.Connect(ctx, &localConsole{pc: pc, done: make(chan struct{})}); err != nil {
 		t.Fatal(err)
 	}
@@ -145,5 +148,17 @@ func TestLocalPeer(t *testing.T) {
 	if ring.Stats().BufferedMS != 30 || p.Pair() == "pending" {
 		t.Fatal("expected a full bounded queue and an ICE pair")
 	}
+	// A selected pair may already carry media before its first timed ICE
+	// response. Wait for the regular connectivity check in that case.
+	rtt := p.NetworkRTT()
+	for rtt == 0 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("no RTT for the selected ICE pair")
+		case <-time.After(20 * time.Millisecond):
+			rtt = p.NetworkRTT()
+		}
+	}
+	t.Log("local ICE round trip", rtt)
 	t.Logf("Decoded %d Opus packets, discarded %d video packets", p.Stats.Decoded.Load(), p.Stats.Video.Load())
 }

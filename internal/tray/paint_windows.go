@@ -3,6 +3,7 @@ package tray
 import (
 	"fmt"
 	"math"
+	"time"
 	"unsafe"
 
 	"xboxpipe/internal/bridge"
@@ -24,17 +25,15 @@ type fontKey struct {
 	size, weight int
 }
 type canvas struct {
-	dc, bitmap, old, logo uintptr
-	pixels                []uint32
-	width, height         int
-	dpi                   int32
-	fonts                 map[fontKey]uintptr
+	dc, bitmap, old uintptr
+	guide           []guidePixel
+	pixels          []uint32
+	width, height   int
+	dpi             int32
+	fonts           map[fontKey]uintptr
 }
 
 func (c *canvas) close() {
-	if c.logo != 0 {
-		destroyIcon.Call(c.logo)
-	}
 	if c.dc != 0 {
 		selectObject.Call(c.dc, c.old)
 		deleteDC.Call(c.dc)
@@ -69,7 +68,6 @@ func (c *canvas) prepare(dpi int32) bool {
 	}
 	c.pixels = unsafe.Slice(bits, c.width*c.height)
 	c.old, _, _ = selectObject.Call(c.dc, c.bitmap)
-	c.logo, _ = makeIcon(int(scale(dpi, 36)), normal)
 	setBKMode.Call(c.dc, 1)
 	return true
 }
@@ -152,30 +150,120 @@ func (c *canvas) switchRow(y float64, hover, enabled, active bool) uint32 {
 	return ink
 }
 
-func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder) {
+// Recessed round function keys echo the finish of the guide button.
+func (c *canvas) functionKey(x, y float64, hover bool, tint uint32) {
+	rim, top, face := uint32(0x41454a), uint32(0x464b50), uint32(0x2c3035)
+	if hover {
+		rim, top, face = tint, blendGuide(top, tint, .26), blendGuide(face, tint, .13)
+	}
+	c.dot(x, y+1, 18.5, 0x0d0f11)
+	c.dot(x, y, 18.5, rim)
+	c.dot(x, y, 17.3, 0x101215)
+	c.dot(x, y-.5, 15.8, top)
+	c.dot(x, y+.3, 15.1, face)
+}
+
+func headerLine(s bridge.State, hover action, details bool, progress float64) (string, uint32) {
+	if progress > 0 {
+		return "按住让主机睡眠 · 松开取消", accent
+	}
+	switch hover {
+	case guideButton:
+		tap := "轻点查看详情"
+		if details {
+			tap = "轻点返回"
+		}
+		if s.ConsoleID != "" {
+			tap += " · 长按 1.5 秒睡眠"
+		}
+		return tap, primary
+	case wakeConsole:
+		return "轻点唤醒并连接", accent
+	case reconnect:
+		return "重新连接主机", primary
+	case quit:
+		return "退出 xboxpipe", warn
+	case more:
+		return "更多选项", primary
+	}
+	if s.LastError != "" {
+		return s.LastError, warn
+	}
+	switch s.Status {
+	case bridge.Connected:
+		if details {
+			return consoleSummary(s), secondary
+		}
+		line := "延迟 " + latencyText(s.NetworkRTT)
+		if s.StatusUnavailable {
+			line += " · 主机信息不可用"
+		} else if s.ConsoleStatus.Total > 0 {
+			line += fmt.Sprintf("  ·  %.1f GiB 可用", float64(s.ConsoleStatus.Free)/gib)
+		}
+		return line, secondary
+	case bridge.Paused, bridge.Disconnected:
+		if s.CanWake() {
+			return "轻点 Xbox 键唤醒", secondary
+		}
+	case bridge.Error, bridge.PowerFailed:
+		return string(s.Status), warn
+	}
+	return string(s.Status), secondary
+}
+
+func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder, frame guideFrame, details bool) {
 	flush.Call()
 	for i := range c.pixels {
 		c.pixels[i] = base
 	}
 	const yahei = "Microsoft YaHei UI"
-	const segoe = "Segoe UI"
 	name := s.Console
 	if name == "" {
 		name = "Xbox"
 	}
-	label := string(s.Status)
-	badge, light := uint32(0x2c3036), uint32(secondary)
-	switch s.Status {
-	case bridge.Connected:
-		badge, light = 0x1d382a, accent
-	case bridge.Error:
-		badge, light = 0x442d2b, warn
-	case bridge.Connecting, bridge.Reconnecting:
-		badge, light = 0x3d3624, 0xf5cc78
-	}
-	c.round(260, 23, 88, 26, 13, badge)
-	c.dot(275, 36, 3.2, light)
+	c.drawGuide(frame)
+	c.functionKey(retryX, guideY, hover == reconnect, accent)
+	c.functionKey(quitX, guideY, hover == quit, warn)
+	c.functionKey(quitX, footerY+18, hover == more, accent)
 	c.round(20, 71, 328, 1, 0, 0x33363b)
+	deviceBG := uint32(0x212428)
+	if hover == devices {
+		deviceBG = 0x303439
+	}
+	c.round(16, footerY, 288, 36, 18, deviceBG)
+	if s.Status == bridge.Connected && details {
+		c.drawDetails(s)
+	} else {
+		c.drawControls(s, hover, drag, record)
+	}
+	// No further CPU writes to the DIB until the next GdiFlush.
+	c.text(68, 13, 190, 26, left, primary, yahei, 17, 600, name)
+	sub, subColor := headerLine(s, hover, details, frame.progress)
+	c.text(68, 39, 193, 19, left, subColor, yahei, 12, 400, sub)
+	retryInk, quitInk := uint32(primary), uint32(primary)
+	if !canRetry(s) {
+		retryInk = 0x656b71
+	} else if hover == reconnect {
+		retryInk = accent
+	}
+	if hover == quit {
+		quitInk = warn
+	}
+	c.glyph(retryX-18, guideY-18, 36, 36, retryInk, 15, "\ue72c")
+	c.glyph(quitX-18, guideY-18, 36, 36, quitInk, 13, "\ue8bb")
+	device := s.OutputName
+	if device == "" {
+		device = "输出设备"
+	}
+	c.glyph(23, footerY, 26, 36, secondary, 15, "\ue7f6")
+	c.text(54, footerY, 212, 36, left, primary, yahei, 12, 400, device)
+	c.glyph(266, footerY, 30, 36, secondary, 11, "\ue70d")
+	c.glyph(quitX-18, footerY, 36, 36, primary, 15, "\ue700")
+}
+
+func (c *canvas) drawControls(s bridge.State, hover action, drag bool, record recorder) {
+	const yahei = "Microsoft YaHei UI"
+	const segoe = "Segoe UI"
 	bar := uint32(accent)
 	if s.Muted {
 		bar = 0x92989f
@@ -205,25 +293,6 @@ func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder) 
 		keyBadge, keyText = 0x30513d, accent
 	}
 	c.round(230, 208, 46, 22, 6, keyBadge)
-	switch hover {
-	case devices:
-		c.round(16, footerY, 200, 36, 8, 0x2b2e33)
-	case reconnect:
-		c.round(220, footerY, 72, 36, 8, 0x2b2e33)
-	case quit:
-		c.round(296, footerY, 56, 36, 8, 0x422d2d)
-	}
-	// No further CPU writes to the DIB until the next GdiFlush.
-	offset := uintptr(scale(c.dpi, 18))
-	side := uintptr(scale(c.dpi, 36))
-	drawIcon.Call(c.dc, uintptr(scale(c.dpi, 20)), offset, c.logo, side, side, 0, 0, 3)
-	c.text(68, 13, 181, 26, left, primary, yahei, 17, 600, name)
-	sub, subColor := "xboxpipe", uint32(secondary)
-	if s.LastError != "" {
-		sub, subColor = s.LastError, warn
-	}
-	c.text(68, 39, 185, 19, left, subColor, segoe, 12, 400, sub)
-	c.text(284, 23, 58, 26, center, light, yahei, 12, 500, label)
 	speaker := "\ue767"
 	if s.Muted || s.Volume == 0 {
 		speaker = "\ue74f"
@@ -264,16 +333,6 @@ func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder) 
 	c.text(68, 206, 156, 23, left, primary, yahei, 14, 600, keyTitle)
 	c.text(230, 208, 46, 22, center, keyText, yahei, 12, 500, edit)
 	c.text(68, 229, 218, 21, left, keyInk, yahei, 12, 400, detail)
-	device := s.OutputName
-	if device == "" {
-		device = "输出设备"
-	}
-	c.glyph(20, footerY, 26, 36, secondary, 15, "\ue7f6")
-	c.text(50, footerY, 140, 36, left, secondary, yahei, 12, 400, device)
-	c.glyph(190, footerY, 24, 36, secondary, 10, "\ue70d")
-	c.glyph(222, footerY, 27, 36, secondary, 14, "\ue72c")
-	c.text(250, footerY, 36, 36, center, primary, yahei, 13, 400, "重连")
-	c.text(296, footerY, 56, 36, center, primary, yahei, 13, 400, "退出")
 }
 
 func (w *window) paint() {
@@ -284,6 +343,17 @@ func (w *window) paint() {
 		return
 	}
 	c := &w.canvas
-	c.draw(w.ctrl.State(), w.hover, w.drag, w.record)
+	s, now := w.ctrl.State(), time.Now()
+	w.guide.change(guideState(s), now)
+	level, animating := w.guide.intensity(now)
+	frame := guideFrame{level: level, progress: w.hold.progress(now), fault: w.guide.status == bridge.Error, hover: w.hover == guideButton || w.hover == wakeConsole}
+	w.animateGuide(animating || w.pressed == guideButton)
+	if r := guideRect(w.dpi); c.guide != nil && ps.Area == r {
+		flush.Call()
+		c.drawGuide(frame)
+		bitBlt.Call(dc, uintptr(r.L), uintptr(r.T), uintptr(r.R-r.L), uintptr(r.B-r.T), c.dc, uintptr(r.L), uintptr(r.T), 0x00cc0020)
+		return
+	}
+	c.draw(s, w.hover, w.drag, w.record, frame, w.details)
 	bitBlt.Call(dc, 0, 0, uintptr(c.width), uintptr(c.height), c.dc, 0, 0, 0x00cc0020)
 }

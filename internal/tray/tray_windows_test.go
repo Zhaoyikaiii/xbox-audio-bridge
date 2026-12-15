@@ -8,11 +8,13 @@ import (
 	"os"
 	"runtime"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	"xboxpipe/internal/bridge"
+	"xboxpipe/internal/xal"
 )
 
 func TestFlyoutPlacement(t *testing.T) {
@@ -44,20 +46,94 @@ func TestFlyoutPlacement(t *testing.T) {
 }
 
 func TestFlyoutActions(t *testing.T) {
+	connected := bridge.State{Status: bridge.Connected, ConsoleID: "test"}
 	for _, tc := range []struct {
 		x, y int
 		want action
 	}{
-		{100, 36, header}, {35, 107, mute}, {178, 108, slider}, {315, 160, microphone},
+		{100, 36, header}, {36, 36, guideButton}, {290, 25, reconnect}, {332, 36, quit}, {35, 107, mute}, {178, 108, slider}, {315, 160, microphone},
 		{315, 228, keyboardMouse}, {110, 239, keyboardMouse}, {250, 219, recordHotkey},
-		{40, 287, devices}, {250, 287, reconnect}, {320, 287, quit}, {250, 262, nothing},
+		{40, 287, devices}, {190, 287, devices}, {230, 287, devices}, {250, 287, devices},
+		{320, 287, more}, {250, 262, nothing}, {190, 307, nothing},
 	} {
-		if got := hit(tc.x, tc.y); got != tc.want {
+		if got := flyoutHit(tc.x, tc.y, connected); got != tc.want {
 			t.Fatal(tc, got)
 		}
 	}
 	if iconFor(bridge.State{Status: bridge.Connected, KBMActive: true, MicActive: true}) != live+inputOffset {
 		t.Fatal("missing indicator")
+	}
+}
+
+func exampleConsole() bridge.State {
+	enabled := true
+	return bridge.State{
+		Console: "客厅 Xbox", ConsoleID: "test", Volume: .35, KBMHotkey: "Ctrl+Alt+X", OutputName: "Speakers (USB Audio)",
+		Status: bridge.Connected, StatusChecked: time.Date(2025, 1, 1, 12, 34, 56, 0, time.UTC),
+		ConsoleStatus: xal.ConsoleStatus{Power: "On", Free: 257 * gib / 2, Total: 512 * gib, Remote: &enabled, Streaming: &enabled, Playback: "Stopped"},
+		NetworkRTT:    3200 * time.Microsecond, AudioPackets: 5000,
+	}
+}
+
+func TestFlyoutPower(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var c canvas
+	defer c.close()
+	s := exampleConsole()
+	for _, tc := range []struct {
+		status       bridge.Status
+		guide, retry action
+	}{
+		{bridge.Connected, guideButton, reconnect},
+		{bridge.Suspending, nothing, nothing},
+		{bridge.Paused, wakeConsole, nothing},
+		{bridge.Waking, nothing, nothing},
+		{bridge.PowerFailed, wakeConsole, reconnect},
+		{bridge.Error, wakeConsole, reconnect},
+		{bridge.Connecting, nothing, reconnect},
+	} {
+		s.Status = tc.status
+		for x, want := range map[int]action{12: tc.guide, 36: tc.guide, 60: tc.guide, 62: header, 150: header, 284: tc.retry, 306: header, 332: quit} {
+			if got := flyoutHit(x, 36, s); got != want {
+				t.Fatalf("%s x=%d: got %v, want %v", tc.status, x, got, want)
+			}
+		}
+		for _, dpi := range []int32{96, 120, 144, 192} {
+			if !c.prepare(dpi) {
+				t.Fatal("DIB creation failed")
+			}
+			light := guideLight{status: guideState(s), reducedMotion: true}
+			level, _ := light.intensity(time.Now())
+			frame := guideFrame{level: level, fault: light.status == bridge.Error}
+			c.draw(s, nothing, false, recorder{}, frame, false)
+			flush.Call()
+			if prefix := os.Getenv("XBOX_TEST_POWER_PREVIEW"); prefix != "" && dpi == 192 {
+				if s.Status == bridge.Connected {
+					preview(t, &c, prefix+"-on.png")
+					c.draw(s, nothing, false, recorder{}, frame, true)
+					flush.Call()
+					preview(t, &c, prefix+"-details.png")
+					frame.progress = .68
+					c.draw(s, guideButton, false, recorder{}, frame, false)
+					flush.Call()
+					preview(t, &c, prefix+"-hold.png")
+				} else if s.Status == bridge.Paused {
+					preview(t, &c, prefix+"-off.png")
+				} else if s.Status == bridge.Error {
+					preview(t, &c, prefix+"-error.png")
+				} else if s.Status == bridge.Connecting {
+					preview(t, &c, prefix+"-connecting.png")
+				}
+			}
+		}
+	}
+	s.ConsoleID = ""
+	for _, status := range []bridge.Status{bridge.Connected, bridge.Paused, bridge.Disconnected} {
+		s.Status = status
+		if a := flyoutHit(36, 36, s); a == wakeConsole || a == sleepConsole {
+			t.Fatalf("power enabled without console ID for %s", status)
+		}
 	}
 }
 
@@ -75,6 +151,26 @@ func TestFlyoutRecord(t *testing.T) {
 	// Exercise the real window procedure without showing or focusing it.
 	w.visible = true
 	send := func(id, wp, lp uintptr) { sendMessage.Call(w.hwnd, id, wp, lp) }
+	for _, event := range []uintptr{wmLeave, wmCaptureChanged, wmKey, wmMoveMouse} {
+		w.pressed = guideButton
+		w.hold = guideHold{start: time.Now(), id: "example"}
+		send(event, 27, 150|36<<16)
+		if w.pressed != nothing || !w.hold.start.IsZero() || !w.visible {
+			t.Fatalf("guide hold was not cancelled on message %x", event)
+		}
+	}
+	w.animateGuide(true)
+	if !w.guide.timer {
+		t.Fatal("guide timer did not start")
+	}
+	send(wmTimer, guideTimer, 0)
+	w.details = true
+	send(wmLeftDown, 0, 315|160<<16)
+	send(wmWheel, 120<<16, 0)
+	send(wmKey, 27, 0)
+	if w.details || !w.visible || b.MicEnabled() || b.Volume() != 1 {
+		t.Fatal("details page should block hidden controls and return on Escape")
+	}
 	start := func() {
 		send(wmLeftDown, 0, 250|219<<16)
 		send(wmLeftUp, 0, 250|219<<16)
@@ -111,11 +207,16 @@ func TestFlyoutRecord(t *testing.T) {
 		t.Fatal(reload.State())
 	}
 	send(wmLeftDown, 0, 315|230<<16)
+	send(wmLeftUp, 0, 36|36<<16)
+	if !w.visible || w.pressed != nothing || b.KBMEnabled() {
+		t.Fatal("dragging from the keyboard toggle onto the power button should cancel the click")
+	}
+	send(wmLeftDown, 0, 315|230<<16)
 	if !w.visible {
 		t.Fatal("early capture")
 	}
 	send(wmLeftUp, 0, 315|230<<16)
-	if w.visible || b.KBMEnabled() || b.State().KBMError == "" {
+	if w.visible || w.guide.timer || b.KBMEnabled() || b.State().KBMError == "" {
 		t.Fatal(b.State())
 	}
 }
@@ -171,6 +272,7 @@ func TestXboxIcon(t *testing.T) {
 }
 
 func TestShellIcon(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
 	if os.Getenv("XBOX_TEST_SHELL") != "1" {
 		t.Skip("set XBOX_TEST_SHELL=1 to test a temporary notification icon")
 	}
@@ -255,7 +357,7 @@ func TestFlyoutWindow(t *testing.T) {
 		if b.Volume() != 1 || w.drag {
 			t.Error("slider release", b.Volume(), w.drag)
 		}
-		if hit(120, 30) != header {
+		if flyoutHit(120, 30, b.State()) != header {
 			t.Fatal("header hit target")
 		}
 		// Left-button-down on the tray icon must not steal focus from Explorer
@@ -284,7 +386,7 @@ func TestFlyoutWindow(t *testing.T) {
 				t.Fatal("DIB creation failed")
 			}
 			s := b.State()
-			s.Status, s.OutputName = bridge.Connected, "Speaker (Realtek(R) Audio)"
+			s.Status, s.ConsoleID, s.OutputName = bridge.Connected, "test", "Speaker (Realtek(R) Audio)"
 			s.MicActive = pass == 1
 			s.MicEnabled = s.MicActive
 			s.Muted = pass == 2
@@ -293,7 +395,7 @@ func TestFlyoutWindow(t *testing.T) {
 			}
 			s.KBMActive = pass == 2
 			s.KBMEnabled = s.KBMActive
-			w.canvas.draw(s, nothing, false, recorder{active: pass == 0})
+			w.canvas.draw(s, nothing, false, recorder{active: pass == 0}, guideFrame{level: 1}, false)
 			flush.Call()
 			if path := os.Getenv("XBOX_TEST_PREVIEW"); path != "" && dpi == 144 && pass == 1 {
 				preview(t, &w.canvas, path)
@@ -333,6 +435,23 @@ func TestShellMessagePump(t *testing.T) {
 	}
 }
 
+func TestHUDLatency(t *testing.T) {
+	for _, tc := range []struct {
+		rtt  time.Duration
+		want string
+	}{
+		{0, "-- ms"},
+		{50 * time.Microsecond, "<0.1 ms"},
+		{850 * time.Microsecond, "0.9 ms"},
+		{3200 * time.Microsecond, "3.2 ms"},
+		{46700 * time.Microsecond, "47 ms"},
+	} {
+		if got := latencyText(tc.rtt); got != tc.want {
+			t.Fatalf("latencyText(%s) = %q, want %q", tc.rtt, got, tc.want)
+		}
+	}
+}
+
 func TestHUDWindow(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -354,6 +473,7 @@ func TestHUDWindow(t *testing.T) {
 	s.KBMActive = true
 	s.MicEnabled = true
 	s.MicActive = true
+	s.NetworkRTT = 3200 * time.Microsecond
 	w.hud.sync(s, false)
 	if !w.hud.visible || w.hud.width != hudNativeWidth {
 		t.Fatalf("expected native HUD visible, got visible=%v width=%d", w.hud.visible, w.hud.width)
@@ -369,6 +489,11 @@ func TestHUDWindow(t *testing.T) {
 		t.Fatal("HUD must not steal foreground focus")
 	}
 
+	s.NetworkRTT = 18 * time.Millisecond
+	w.hud.sync(s, false)
+	if w.hud.last.latency != "18 ms" {
+		t.Fatal("latency change missed", w.hud.last)
+	}
 	// Volume & mute updates must update HUD snapshot cleanly.
 	s.Volume = 0.75
 	s.Muted = true

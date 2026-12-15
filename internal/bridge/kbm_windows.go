@@ -4,11 +4,23 @@ import (
 	"fmt"
 	"os"
 
+	"golang.org/x/sys/windows/registry"
+
 	"xboxpipe/internal/config"
 	"xboxpipe/internal/kbm"
 )
 
 const keyboardMouseAvailable = true
+
+func ctrlCapsSwapped() bool {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Keyboard Layout`, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer key.Close()
+	data, _, err := key.GetBinaryValue("Scancode Map")
+	return err == nil && kbm.CtrlCapsSwapped(data)
+}
 
 func (b *Controller) openInput() {
 	i := &b.input
@@ -31,8 +43,12 @@ func (b *Controller) openInput() {
 		i.device = d
 		h, _ := kbm.ParseHotkey(b.KBMHotkey())
 		err = d.SetHotkey(h)
-		if err == nil && (b.opts.Hotkey != "" || b.opts.KBMMode != "" || b.opts.KBMHUDSet || b.opts.MouseSensitivity != 0) {
-			err = config.SaveSettings(config.Settings{ToggleHotkey: h.String(), KBMMode: b.KBMMode(), HideKBMHUD: !b.KBMHUD(), MouseSensitivity: b.MouseSensitivity()})
+		if err == nil && (b.opts.Hotkey != "" || b.opts.KBMMode != "" || b.opts.KBMHUDSet || b.opts.MouseSensitivity != 0 || b.opts.XboxKeyMap != "") {
+			state := b.State()
+			err = config.UpdateSettings(func(s *config.Settings) {
+				s.ToggleHotkey, s.KBMMode, s.HideKBMHUD = h.String(), state.KBMMode, !state.KBMHUD
+				s.MouseSensitivity, s.XboxKeyMap = state.MouseSensitivity, state.XboxKeyMap
+			})
 		}
 	}
 	if err != nil {

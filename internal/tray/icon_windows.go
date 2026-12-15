@@ -15,6 +15,7 @@ const (
 	muted
 	live
 	mutedLive
+	faultIcon
 	inputOffset
 	iconCount = 2 * inputOffset
 )
@@ -28,7 +29,11 @@ func iconFor(s bridge.State) variant {
 }
 
 func audioIcon(s bridge.State) variant {
-	if s.Status != bridge.Connected {
+	status := guideState(s)
+	if status == bridge.Error {
+		return faultIcon
+	}
+	if status != bridge.Connected {
 		return dim
 	}
 	if s.MicActive {
@@ -70,7 +75,10 @@ func emblem(x, y float64, v variant) uint32 {
 	}
 	bg := uint32(0x107c10)
 	if v == dim {
-		bg = 0x46594f
+		bg = 0x53585e
+	}
+	if v == faultIcon {
+		bg = 0xc63231
 	}
 	if v == muted || v == mutedLive {
 		bg = 0x545c62

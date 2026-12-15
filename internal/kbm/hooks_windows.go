@@ -21,6 +21,9 @@ type inputState struct {
 	native        NativeTracker
 	useNative     bool
 	hotkey        Hotkey
+	mapping       KeyMap
+	localHeld     [256]bool
+	mappedHeld    [256]uint8
 	inherited     [256]bool
 	ctrlSwallowed [256]bool
 	exiting       bool
@@ -30,7 +33,7 @@ type inputState struct {
 func (s *inputState) modifiers() uint32 {
 	var bits uint32
 	for _, v := range [...]uint32{LeftShift, 0xa1, LeftCtrl, RightCtrl, 0xa4, 0xa5, 0x5b, 0x5c} {
-		if s.mapper.held[v] || s.inherited[v] {
+		if s.localHeld[v] || s.inherited[v] {
 			bits |= Modifier(v)
 		}
 	}
@@ -73,7 +76,7 @@ func (s *inputState) keyEvent(v uint32, down bool) (swallow bool, ev Event, hasE
 		s.ctrlSwallowed[v] = false
 		return true, Event{}, false
 	}
-	if down && !s.mapper.held[v] {
+	if down && !s.localHeld[v] {
 		mods := s.modifiers()
 		if v == 27 && mods&(Ctrl|Shift) == Ctrl|Shift || v == 46 && mods&(Ctrl|Alt) == Ctrl|Alt {
 			s.exiting = true
@@ -87,7 +90,7 @@ func (s *inputState) keyEvent(v uint32, down bool) (swallow bool, ev Event, hasE
 	}
 	// In-capture local audio/mic controls: Ctrl+Alt+Up/Down (volume), M (mute), V (mic).
 	// Checked after ToggleHotkey so the user's custom toggle hotkey always wins.
-	if down {
+	if down && !s.localHeld[v] {
 		mods := s.modifiers()
 		if mods == Ctrl|Alt {
 			switch v {
@@ -110,6 +113,26 @@ func (s *inputState) keyEvent(v uint32, down bool) (swallow bool, ev Event, hasE
 				}
 				return true, Event{}, false
 			}
+		}
+	}
+	// Keep local shortcuts on Windows VKs. Multiple keys may map to the same
+	// Xbox key, so release it only when the last source has been released.
+	if s.ctrlSwallowed[v] || s.localHeld[v] == down {
+		return true, Event{}, false
+	}
+	s.localHeld[v] = down
+	if target := s.mapping[v]; target != 0 {
+		v = uint32(target)
+	}
+	if down {
+		s.mappedHeld[v]++
+		if s.mappedHeld[v] > 1 {
+			return true, Event{}, false
+		}
+	} else {
+		s.mappedHeld[v]--
+		if s.mappedHeld[v] != 0 {
+			return true, Event{}, false
 		}
 	}
 	s.mapper.Key(v, down)

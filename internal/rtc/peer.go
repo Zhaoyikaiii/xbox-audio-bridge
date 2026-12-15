@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
@@ -131,6 +132,19 @@ func New(ring *audio.Ring, log func(string, ...any)) (*Peer, error) {
 }
 
 func (p *Peer) transport() *webrtc.ICETransport { return p.pc.SCTP().Transport().ICETransport() }
+
+// NetworkRTT uses ICE's existing connectivity checks on the selected media
+// path. Zero means there is no measurement for the current connection yet.
+func (p *Peer) NetworkRTT() time.Duration {
+	if p.pc.ConnectionState() != webrtc.PeerConnectionStateConnected {
+		return 0
+	}
+	pair, ok := p.transport().GetSelectedCandidatePairStats()
+	if !ok || pair.ResponsesReceived == 0 || pair.CurrentRoundTripTime <= 0 {
+		return 0
+	}
+	return time.Duration(pair.CurrentRoundTripTime * float64(time.Second))
+}
 
 func (p *Peer) Pair() string {
 	pair, err := p.transport().GetSelectedCandidatePair()

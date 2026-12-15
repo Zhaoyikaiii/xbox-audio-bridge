@@ -10,21 +10,25 @@ import (
 	"log"
 	"math"
 	"os"
+	"strings"
 	"sync"
+	"time"
 
 	"xboxpipe/internal/audio"
 	"xboxpipe/internal/config"
 	"xboxpipe/internal/kbm"
 	"xboxpipe/internal/rtc"
+	"xboxpipe/internal/xal"
 )
 
 type Options struct {
 	Diagnostics                          *log.Logger
-	Hotkey, KBMMode                      string
+	Hotkey, KBMMode, XboxKeyMap          string
 	KBMHUDSet, KBMHUD                    bool
 	MouseSensitivity                     float64
 	Console, Device, MicDevice, Proxy    string
 	Volume                               float64
+	VolumeSet, MicSet                    bool
 	Buffer                               int
 	Mic, Stats, Verbose, Reconnect, Tray bool
 }
@@ -43,12 +47,13 @@ func Parse(args []string, tray bool) (Options, error) {
 	if keyboardMouseAvailable {
 		fs.StringVar(&o.Hotkey, "hotkey", "", "save global keyboard/mouse toggle (default Ctrl+Alt+X)")
 		fs.StringVar(&o.KBMMode, "kbm-mode", "", "save keyboard/mouse mode: native (default) or gamepad")
+		fs.StringVar(&o.XboxKeyMap, "xbox-keymap", "", "auto, windows, swap, ctrl or WindowsKey=XboxKey pairs")
 		fs.BoolVar(&o.KBMHUD, "kbm-hud", true, "save floating shortcut overlay while keyboard/mouse is active")
 		fs.Float64Var(&o.MouseSensitivity, "mouse-sens", 0, "save mouse sensitivity (0.2-3.0, default 1.0)")
 	}
 	fs.IntVar(&o.Buffer, "buffer-ms", 30, "PCM queue cap in milliseconds (10-250)")
 	fs.Float64Var(&o.Volume, "volume", 1, "gain from 0 to 2")
-	fs.BoolVar(&o.Mic, "mic", false, "enable voice after connecting (default off)")
+	fs.BoolVar(&o.Mic, "mic", false, "set and remember microphone state (initially off)")
 	fs.BoolVar(&o.Stats, "stats", false, "print statistics every five seconds")
 	fs.BoolVar(&o.Verbose, "verbose", false, "log session and channel progress")
 	fs.BoolVar(&o.Reconnect, "reconnect", true, "retry dropped sessions with backoff")
@@ -64,6 +69,18 @@ func Parse(args []string, tray bool) (Options, error) {
 	var parseErr error
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "volume":
+			o.VolumeSet = true
+		case "mic":
+			o.MicSet = true
+		case "xbox-keymap":
+			o.XboxKeyMap = strings.ToLower(strings.TrimSpace(o.XboxKeyMap))
+			if o.XboxKeyMap == "" {
+				o.XboxKeyMap = "auto"
+			}
+			if _, err := kbm.ParseKeyMap(o.XboxKeyMap, false); err != nil {
+				parseErr = err
+			}
 		case "hotkey":
 			h, err := kbm.ParseHotkey(o.Hotkey)
 			if err != nil {
@@ -96,17 +113,28 @@ const (
 	Reconnecting Status = "重连中"
 	Error        Status = "连接失败"
 	Disconnected Status = "已断开"
+	Suspending   Status = "休眠中"
+	Paused       Status = "已暂停"
+	Waking       Status = "唤醒中"
+	PowerFailed  Status = "操作失败"
 )
 
 type State struct {
 	KBMEnabled, KBMActive, KBMHUD               bool
 	KBMHotkey, KBMMode, KBMError                string
+	XboxKeyMap                                  string
+	CtrlCapsSwapped                             bool
 	MouseSensitivity                            float64
 	GamepadPacketsSent                          uint64
 	Status                                      Status
 	Console, OutputName, LastError, MicError    string
+	ConsoleID                                   string
+	ConsoleStatus                               xal.ConsoleStatus
+	StatusChecked                               time.Time
+	StatusUnavailable                           bool
 	MicActive, MicEnabled, Muted                bool
 	Volume                                      float64
+	NetworkRTT                                  time.Duration
 	MicPacketsSent, AudioPackets, Lost, Decoded uint64
 }
 
@@ -124,15 +152,18 @@ type Controller struct {
 	onChange                      func()
 	attemptCancel, micCancel      context.CancelFunc
 	outputWake, micWake, statsKey chan struct{}
+	panelOpen                     bool
+	panelWake                     chan struct{}
 	micRevision                   uint64
+	audioSaveMu                   sync.Mutex
+	audioSave                     *time.Timer
 }
 
 func New(o Options) *Controller {
 	ctx, stop := context.WithCancel(context.Background())
 	b := &Controller{opts: o, ctx: ctx, stop: stop, output: o.Device, micDevice: o.MicDevice,
-		state:      State{Status: Disconnected, Console: o.Console, MicEnabled: o.Mic},
-		outputWake: make(chan struct{}, 1), micWake: make(chan struct{}, 1), statsKey: make(chan struct{}, 1)}
-	b.levels.Set(float32(o.Volume))
+		state:      State{Status: Disconnected, Console: o.Console},
+		outputWake: make(chan struct{}, 1), micWake: make(chan struct{}, 1), statsKey: make(chan struct{}, 1), panelWake: make(chan struct{}, 1)}
 	b.loadPreferences()
 	return b
 }
@@ -165,10 +196,51 @@ func (b *Controller) SetVolume(v float64) {
 		return
 	}
 	b.levels.Set(float32(v))
+	b.scheduleAudioSave()
 	b.notify()
 }
-func (b *Controller) Muted() bool          { return b.levels.Muted() }
-func (b *Controller) SetMuted(m bool)      { b.levels.SetMuted(m); b.notify() }
+func (b *Controller) Muted() bool { return b.levels.Muted() }
+func (b *Controller) SetMuted(m bool) {
+	b.levels.SetMuted(m)
+	b.scheduleAudioSave()
+	b.notify()
+}
+
+// Coalesce slider drags and key repeats. Stop flushes any pending change
+// before the process exits, even when the tray is disconnected.
+func (b *Controller) scheduleAudioSave() {
+	b.audioSaveMu.Lock()
+	defer b.audioSaveMu.Unlock()
+	if b.ctx.Err() != nil {
+		return
+	}
+	const delay = 250 * time.Millisecond
+	if b.audioSave == nil {
+		b.audioSave = time.AfterFunc(delay, b.flushAudio)
+	} else {
+		b.audioSave.Reset(delay)
+	}
+}
+
+func (b *Controller) flushAudio() {
+	b.audioSaveMu.Lock()
+	defer b.audioSaveMu.Unlock()
+	if b.audioSave == nil {
+		return
+	}
+	b.audioSave.Stop()
+	b.audioSave = nil
+	state := b.State()
+	err := config.UpdateSettings(func(s *config.Settings) {
+		s.Volume = math.Round(state.Volume*1e6) / 1e6
+		s.Muted, s.MicEnabled = state.Muted, state.MicEnabled
+	})
+	if err != nil {
+		b.opts.diagnostic("audio settings save failed")
+		fmt.Fprintln(os.Stderr, "Could not save audio settings:", err)
+	}
+}
+
 func (b *Controller) MicEnabled() bool     { b.mu.Lock(); defer b.mu.Unlock(); return b.state.MicEnabled }
 func (b *Controller) OutputDevice() string { b.mu.Lock(); defer b.mu.Unlock(); return b.output }
 func (b *Controller) MicDevice() string    { b.mu.Lock(); defer b.mu.Unlock(); return b.micDevice }
@@ -183,11 +255,12 @@ func (b *Controller) Report() { signal(b.statsKey) }
 func (b *Controller) Stop() {
 	b.stop()
 	b.dropInput()
+	b.flushAudio()
 }
 func (b *Controller) Reconnect() {
 	b.dropInput()
 	b.mu.Lock()
-	if b.attemptCancel != nil {
+	if b.attemptCancel != nil && b.state.Status != Suspending && b.state.Status != Waking {
 		b.attemptCancel()
 	}
 	b.mu.Unlock()
@@ -243,6 +316,7 @@ func (b *Controller) SetMicEnabled(enabled bool) error {
 	}
 	b.changeMicLocked(enabled)
 	b.mu.Unlock()
+	b.scheduleAudioSave()
 	b.notify()
 	return nil
 }
@@ -296,6 +370,7 @@ func (b *Controller) micFailure(rev uint64, msg string) {
 	}
 	b.state.MicError, b.state.MicEnabled = msg, false
 	b.mu.Unlock()
+	b.scheduleAudioSave()
 	fmt.Fprintln(os.Stderr, "Microphone:", msg)
 	b.notify()
 }

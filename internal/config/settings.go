@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 const (
@@ -21,6 +22,10 @@ type Settings struct {
 	MouseSensitivity float64
 	KBMMode          string
 	HideKBMHUD       bool
+	XboxKeyMap       string
+	Volume           float64
+	Muted            bool
+	MicEnabled       bool
 }
 
 func NormalizeKBMMode(v string) string {
@@ -45,6 +50,10 @@ func (s Settings) normalized() Settings {
 	}
 	s.MouseSensitivity = ClampSensitivity(s.MouseSensitivity)
 	s.KBMMode = NormalizeKBMMode(s.KBMMode)
+	s.Volume = max(0, min(2, s.Volume))
+	if s.XboxKeyMap == "" {
+		s.XboxKeyMap = "auto"
+	}
 	return s
 }
 
@@ -56,8 +65,19 @@ func settingsPath() (string, error) {
 	return filepath.Join(dir, "settings.json"), nil
 }
 
+// Windows can deny the atomic rename while a reader has settings.json open.
+// Keep in-process readers and writers under the same lock.
+var settingsMu sync.Mutex
+
 func LoadSettings() (Settings, error) {
-	defaults := Settings{ToggleHotkey: DefaultHotkey, MouseSensitivity: 1, KBMMode: DefaultKBMMode, HideKBMHUD: false}
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	return loadSettings()
+}
+
+func loadSettings() (Settings, error) {
+	// Unmarshal over defaults so a saved zero volume survives a restart.
+	defaults := Settings{ToggleHotkey: DefaultHotkey, MouseSensitivity: 1, KBMMode: DefaultKBMMode, XboxKeyMap: "auto", Volume: 1}
 	path, err := settingsPath()
 	if err != nil {
 		return defaults, err
@@ -76,7 +96,26 @@ func LoadSettings() (Settings, error) {
 	return s.normalized(), nil
 }
 
+// UpdateSettings serializes the audio autosave and individual key binding
+// changes. Never replace unreadable settings with defaults on a timer.
+func UpdateSettings(change func(*Settings)) error {
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	s, err := loadSettings()
+	if err != nil {
+		return err
+	}
+	change(&s)
+	return saveSettings(s)
+}
+
 func SaveSettings(s Settings) error {
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	return saveSettings(s)
+}
+
+func saveSettings(s Settings) error {
 	path, err := settingsPath()
 	if err != nil {
 		return err

@@ -24,13 +24,17 @@ type window struct {
 	hand, arrow                      uintptr
 	dpi                              int32
 	canvas                           canvas
+	guide                            guideLight
+	hold                             guideHold
+	details                          bool
 	hud                              hudWindow
 	record                           recorder
-	inputPressed                     bool
+	pressed                          action
 	hover                            action
 	visible, drag, menuOpen, closing bool
 	inactive                         time.Time
 	lastTip, lastError               string
+	lastStatus                       bridge.Status
 	lastInputError                   string
 	shownInputHint                   bool
 }
@@ -150,6 +154,7 @@ func (w *window) create() (err error) {
 }
 
 func (w *window) destroy() {
+	w.animateGuide(false)
 	w.hud.destroy()
 	if w.hwnd != 0 {
 		destroyWindow.Call(w.hwnd)
@@ -185,6 +190,19 @@ func (w *window) notify(op, flags, icon uintptr, tip, info string) error {
 
 func (w *window) refresh(op uintptr) error {
 	s := w.ctrl.State()
+	w.guide.change(guideState(s), time.Now())
+	if w.hover == guideButton || w.hover == wakeConsole {
+		w.hover = flyoutHit(guideX, guideY, s)
+	}
+	if w.hover == reconnect && !canRetry(s) {
+		w.hover = nothing
+	}
+	if w.pressed == guideButton && !w.hold.matches(s) {
+		w.cancelPress()
+	}
+	if s.Status != bridge.Connected {
+		w.details = false
+	}
 	w.hud.sync(s, w.closing)
 	if w.visible {
 		invalidate.Call(w.hwnd, 0, 0)
@@ -210,12 +228,16 @@ func (w *window) refresh(op uintptr) error {
 		info = "键鼠已接管 Xbox。按 " + s.KBMHotkey + " 交还电脑，紧急释放请按 Ctrl+Shift+Esc。"
 		w.shownInputHint = true
 	}
-	if s.Status == bridge.Error && s.LastError != w.lastError {
+	if s.Status == bridge.Paused && w.lastStatus != bridge.Paused {
+		info = "Xbox 已响应睡眠请求。自动重连已暂停，轻点面板上的 Xbox 键可唤醒。"
+	}
+	if (s.Status == bridge.Error || s.Status == bridge.PowerFailed) && s.LastError != w.lastError {
 		info = s.LastError
 		if strings.Contains(info, "请重新登录") {
 			info += "。请在终端运行 xboxpipe.exe login，登录后点击「重连」。"
 		}
 	}
+	w.lastStatus = s.Status
 	w.lastError = s.LastError
 	if s.KBMError != "" && s.KBMError != w.lastInputError {
 		info = s.KBMError
@@ -240,7 +262,9 @@ func (w *window) show() {
 		return
 	}
 	w.position()
+	w.guideMotionPreference()
 	w.visible = true
+	w.ctrl.SetPanelOpen(true)
 	showWindow.Call(w.hwnd, 5)
 	setForeground.Call(w.hwnd)
 	invalidate.Call(w.hwnd, 0, 0)
@@ -249,19 +273,25 @@ func (w *window) hide() {
 	if w.record.active {
 		w.recordHotkey(false)
 	}
-	w.inputPressed = false
+	w.cancelPress()
 	if !w.visible {
 		return
 	}
 	w.visible = false
+	w.ctrl.SetPanelOpen(false)
+	w.animateGuide(false)
+	w.details = false
 	w.hover = nothing
-	if w.drag {
-		w.drag = false
-		releaseCapture.Call()
-	}
 	showWindow.Call(w.hwnd, 0)
 	w.canvas.close()
 }
+
+func (w *window) sendPower(consoleID string, wake bool) {
+	if err := w.ctrl.RequestPower(consoleID, wake); err != nil {
+		w.notify(nimModify, nifInfo, 0, "", err.Error())
+	}
+}
+
 func (w *window) act(a action) {
 	if w.closing {
 		return
@@ -269,6 +299,9 @@ func (w *window) act(a action) {
 	switch a {
 	case show:
 		w.show()
+	case toggleDetails:
+		w.details = !w.details && w.ctrl.State().Status == bridge.Connected
+		invalidate.Call(w.hwnd, 0, 0)
 	case mute:
 		w.ctrl.SetMuted(!w.ctrl.Muted())
 	case microphone:
@@ -279,6 +312,7 @@ func (w *window) act(a action) {
 		}
 		w.ctrl.ToggleKBM()
 	case recordHotkey:
+		w.details = false
 		if !w.visible {
 			w.show()
 		}
@@ -286,12 +320,16 @@ func (w *window) act(a action) {
 	case toggleHUD:
 		w.ctrl.SetKBMHUD(!w.ctrl.KBMHUD())
 	case reconnect:
-		w.ctrl.Reconnect()
+		if canRetry(w.ctrl.State()) {
+			w.ctrl.Reconnect()
+		}
 	case openLog:
 		if err := w.openLog(); err != nil {
 			w.notify(nimModify, nifInfo, 0, "", "无法打开诊断日志："+err.Error())
 		}
 	case devices:
+		w.outputMenu()
+	case more:
 		w.menu()
 	case quit:
 		w.closing = true
@@ -356,6 +394,15 @@ func windowProc(hwnd, id, wp, lp uintptr) uintptr {
 		case wmPaint:
 			w.paint()
 			return 0
+		case wmTimer:
+			if wp == guideTimer && w.guide.timer && w.visible {
+				if w.pressed == guideButton {
+					w.advanceGuide(time.Now(), false)
+				}
+				r := guideRect(w.dpi)
+				invalidate.Call(hwnd, uintptr(unsafe.Pointer(&r)), 0)
+				return 0
+			}
 		case wmActivate:
 			if uint16(wp) == 0 && w.visible && !w.menuOpen {
 				w.inactive = time.Now()
@@ -375,6 +422,16 @@ func windowProc(hwnd, id, wp, lp uintptr) uintptr {
 			if id != wmKey {
 				break
 			}
+			if wp == 27 && w.pressed != nothing {
+				w.cancelPress()
+				return 0
+			}
+			if w.details {
+				if wp == 27 {
+					w.act(toggleDetails)
+				}
+				return 0
+			}
 			switch wp {
 			case 27:
 				w.hide()
@@ -389,6 +446,9 @@ func windowProc(hwnd, id, wp, lp uintptr) uintptr {
 			}
 			return 0
 		case wmWheel:
+			if w.details {
+				return 0
+			}
 			w.ctrl.SetVolume(w.ctrl.Volume() + float64(int16(wp>>16))/120*.05)
 			return 0
 		case wmLeftDown, wmLeftUp, wmMoveMouse:
@@ -397,9 +457,13 @@ func windowProc(hwnd, id, wp, lp uintptr) uintptr {
 			return 0
 		case wmCaptureChanged:
 			w.drag = false
-			w.inputPressed = false
+			w.pressed = nothing
+			w.hold = guideHold{}
 			invalidate.Call(hwnd, 0, 0)
 		case wmLeave:
+			if w.pressed == guideButton {
+				w.cancelPress()
+			}
 			w.hover = nothing
 			invalidate.Call(hwnd, 0, 0)
 		}
@@ -423,12 +487,32 @@ func (w *window) toLogical(px, py int) (int, int) {
 }
 
 func (w *window) mouse(id uintptr, x, y int) {
-	a := hit(x, y)
-	// Let Windows finish the initiating click before enabling the hooks.
-	if id == wmLeftUp && w.inputPressed {
-		w.inputPressed = false
-		releaseCapture.Call()
-		if a == keyboardMouse {
+	s := w.ctrl.State()
+	a := flyoutHit(x, y, s)
+	if w.details && y >= 72 && y < footerY {
+		a = nothing
+	}
+	if w.pressed == guideButton {
+		if a != guideButton || !w.hold.matches(s) {
+			w.cancelPress()
+		} else if id == wmLeftUp {
+			w.advanceGuide(time.Now(), true)
+			return
+		}
+	}
+	// Finish clicks on release so dragging off a key cancels the action.
+	if id == wmLeftUp && w.pressed != nothing {
+		pressed := w.pressed
+		target := w.hold.id
+		w.cancelPress()
+		if a != pressed {
+			return
+		}
+		if a == wakeConsole {
+			if s.ConsoleID == target {
+				w.sendPower(target, true)
+			}
+		} else {
 			w.act(a)
 		}
 		return
@@ -438,9 +522,17 @@ func (w *window) mouse(id uintptr, x, y int) {
 			w.recordHotkey(false)
 			return
 		}
-		if a == keyboardMouse {
-			w.inputPressed = true
+		switch a {
+		case keyboardMouse, guideButton, wakeConsole, reconnect, quit, more, devices:
+			w.pressed = a
 			setCapture.Call(w.hwnd)
+			if a == guideButton {
+				w.hold = guideHold{start: time.Now(), id: s.ConsoleID}
+				w.animateGuide(true)
+			} else if a == wakeConsole {
+				w.hold = guideHold{id: s.ConsoleID}
+			}
+			invalidate.Call(w.hwnd, 0, 0)
 			return
 		}
 		if a == header {

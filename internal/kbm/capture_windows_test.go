@@ -99,6 +99,62 @@ func TestExitAndModifiers(t *testing.T) {
 	}
 }
 
+func TestXboxMappingKeepsLocalControls(t *testing.T) {
+	mapping, _ := ParseKeyMap("auto", true)
+	s := inputState{mapping: mapping, useNative: true, hotkey: Hotkey{Modifiers: Ctrl, VK: 'Q'}}
+	for _, tc := range []struct {
+		key  uint32
+		code uint8
+	}{{CapsLock, 0x11}, {LeftCtrl, CapsLock}, {RightCtrl, 0x11}} {
+		for _, down := range []bool{true, false} {
+			swallow, ev, ok := s.keyEvent(tc.key, down)
+			if !swallow || !ok || ev.Kind != EventKey || ev.Key.KeyCode != tc.code || ev.Key.Pressed != down {
+				t.Fatalf("key=%x down=%t event=%+v", tc.key, down, ev)
+			}
+		}
+	}
+	// Local controls follow the logical Windows modifier even when it sends
+	// Caps Lock to Xbox. The shortcut itself must not be sent to the game.
+	s.key(LeftCtrl, true)
+	s.key(0xa4, true)
+	if _, ev, ok := s.keyEvent('V', true); !ok || ev.Control != ControlMic {
+		t.Fatal("lost mic shortcut")
+	}
+	s.key('V', false)
+	s.key(0xa4, false)
+	if swallow, _, emitted := s.keyEvent('Q', true); !swallow || emitted || !s.exiting {
+		t.Fatal("lost Ctrl+Q")
+	}
+	s = inputState{mapping: mapping}
+	s.key(CapsLock, true)
+	if s.mapper.Step().Buttons&rtc.B == 0 {
+		t.Fatal("gamepad mapping missed physical left Ctrl")
+	}
+	s.key(CapsLock, false)
+	s.key(LeftCtrl, true)
+	s.key(LeftShift, true)
+	if s.key(27, true) || !s.exiting {
+		t.Fatal("emergency chord must use local Ctrl")
+	}
+}
+
+func TestXboxMappingSharedDestination(t *testing.T) {
+	mapping, _ := ParseKeyMap("ctrl", false)
+	s := inputState{mapping: mapping, useNative: true}
+	for i, key := range []uint32{LeftCtrl, LeftCtrl, CapsLock, RightCtrl, LeftCtrl, RightCtrl, CapsLock} {
+		_, ev, emitted := s.keyEvent(key, i < 4)
+		if emitted != (i == 0 || i == 6) || emitted && (ev.Key.KeyCode != 0x11 || ev.Key.Pressed != (i == 0)) {
+			t.Fatalf("step %d: %+v", i, ev)
+		}
+	}
+	s.key(CapsLock, true)
+	var releases []Event
+	s.native.ReleaseAll(func(ev Event) { releases = append(releases, ev) })
+	if len(releases) != 1 || releases[0].Key.KeyCode != 0x11 || releases[0].Key.Pressed {
+		t.Fatal(releases)
+	}
+}
+
 func TestSamplingAndBackpressure(t *testing.T) {
 	out := make(chan rtc.GamepadState, 2)
 	failed := make(chan error, 1)

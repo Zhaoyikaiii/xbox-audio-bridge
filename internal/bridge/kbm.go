@@ -24,7 +24,7 @@ var errWaitForConsole = errors.New("等待主机连接后才可开启键鼠控�
 type capture interface {
 	SetHotkey(kbm.Hotkey) error
 	SetSensitivity(float64) error
-	StartMode(string, float64, chan<- kbm.Event) error
+	StartMode(string, float64, kbm.KeyMap, chan<- kbm.Event) error
 	Release() error
 	Close()
 }
@@ -47,6 +47,24 @@ type sender struct {
 
 func (b *Controller) loadPreferences() {
 	prefs, err := config.LoadSettings()
+	if b.opts.VolumeSet {
+		prefs.Volume = b.opts.Volume
+	}
+	if b.opts.MicSet || b.opts.Mic {
+		prefs.MicEnabled = b.opts.Mic
+	}
+	b.levels.Set(float32(prefs.Volume))
+	b.levels.SetMuted(prefs.Muted)
+	b.state.MicEnabled = prefs.MicEnabled
+	if b.opts.XboxKeyMap != "" {
+		prefs.XboxKeyMap = b.opts.XboxKeyMap
+	}
+	b.state.CtrlCapsSwapped = ctrlCapsSwapped()
+	if _, mapErr := kbm.ParseKeyMap(prefs.XboxKeyMap, b.state.CtrlCapsSwapped); mapErr != nil {
+		prefs.XboxKeyMap = "auto"
+		err = errors.Join(err, mapErr)
+	}
+	b.state.XboxKeyMap = prefs.XboxKeyMap
 	if b.opts.Hotkey != "" {
 		prefs.ToggleHotkey = b.opts.Hotkey
 	}
@@ -180,7 +198,12 @@ func (b *Controller) startInput() error {
 	if err = i.device.SetHotkey(h); err != nil {
 		return err
 	}
-	mode := b.KBMMode()
+	state := b.State()
+	mapping, err := kbm.ParseKeyMap(state.XboxKeyMap, state.CtrlCapsSwapped)
+	if err != nil {
+		return err
+	}
+	mode := state.KBMMode
 	attach := i.peer.SetGamepadAttached
 	if mode == config.KBMModeNative {
 		attach = i.peer.SetNativeKBMAttached
@@ -189,7 +212,7 @@ func (b *Controller) startInput() error {
 		return err
 	}
 	w := &sender{mode: mode, events: make(chan kbm.Event, 64), stop: make(chan struct{}), done: make(chan struct{})}
-	if err := i.device.StartMode(mode, b.MouseSensitivity(), w.events); err != nil {
+	if err := i.device.StartMode(mode, state.MouseSensitivity, mapping, w.events); err != nil {
 		return errors.Join(err, attach(false))
 	}
 	i.sender = w
@@ -313,7 +336,7 @@ func (b *Controller) SetKBMHotkey(s string) error {
 		err = i.device.SetHotkey(h)
 	}
 	if err == nil {
-		err = config.SaveSettings(config.Settings{ToggleHotkey: h.String(), KBMMode: b.KBMMode(), HideKBMHUD: !b.KBMHUD(), MouseSensitivity: b.MouseSensitivity()})
+		err = config.UpdateSettings(func(s *config.Settings) { s.ToggleHotkey = h.String() })
 		if err != nil && i.device != nil {
 			var old kbm.Hotkey
 			if !i.recording {
@@ -369,7 +392,7 @@ func (b *Controller) SetMouseSensitivity(v float64) error {
 		err = i.device.SetSensitivity(v)
 	}
 	if err == nil {
-		err = config.SaveSettings(config.Settings{ToggleHotkey: b.KBMHotkey(), KBMMode: b.KBMMode(), HideKBMHUD: !b.KBMHUD(), MouseSensitivity: v})
+		err = config.UpdateSettings(func(s *config.Settings) { s.MouseSensitivity = v })
 		if err != nil && i.device != nil {
 			err = errors.Join(err, i.device.SetSensitivity(b.MouseSensitivity()))
 		}
@@ -393,7 +416,7 @@ func (b *Controller) SetKBMMode(mode string) error {
 		i.mu.Unlock()
 		return errors.New("请先将键鼠交还电脑")
 	}
-	err := config.SaveSettings(config.Settings{ToggleHotkey: b.KBMHotkey(), KBMMode: mode, HideKBMHUD: !b.KBMHUD(), MouseSensitivity: b.MouseSensitivity()})
+	err := config.UpdateSettings(func(s *config.Settings) { s.KBMMode = mode })
 	if err == nil {
 		b.mu.Lock()
 		b.state.KBMMode = mode
@@ -408,10 +431,32 @@ func (b *Controller) SetKBMMode(mode string) error {
 func (b *Controller) SetKBMHUD(show bool) error {
 	i := &b.input
 	i.mu.Lock()
-	err := config.SaveSettings(config.Settings{ToggleHotkey: b.KBMHotkey(), KBMMode: b.KBMMode(), HideKBMHUD: !show, MouseSensitivity: b.MouseSensitivity()})
+	err := config.UpdateSettings(func(s *config.Settings) { s.HideKBMHUD = !show })
 	if err == nil {
 		b.mu.Lock()
 		b.state.KBMHUD = show
+		b.mu.Unlock()
+	}
+	b.inputResult(err)
+	i.mu.Unlock()
+	b.notify()
+	return err
+}
+
+func (b *Controller) SetXboxKeyMap(spec string) error {
+	if _, err := kbm.ParseKeyMap(spec, false); err != nil {
+		return err
+	}
+	i := &b.input
+	i.mu.Lock()
+	if i.sender != nil {
+		i.mu.Unlock()
+		return errors.New("请先将键鼠交还电脑")
+	}
+	err := config.UpdateSettings(func(s *config.Settings) { s.XboxKeyMap = spec })
+	if err == nil {
+		b.mu.Lock()
+		b.state.XboxKeyMap = spec
 		b.mu.Unlock()
 	}
 	b.inputResult(err)

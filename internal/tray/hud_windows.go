@@ -3,6 +3,7 @@ package tray
 import (
 	"fmt"
 	"math"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -28,10 +29,26 @@ type hudSnapshot struct {
 	mode       string
 	hotkey     string
 	volPct     int
+	latency    string
 	muted      bool
 	micEnabled bool
 	micActive  bool
 	micErr     bool
+}
+
+func latencyText(rtt time.Duration) string {
+	switch {
+	case rtt <= 0:
+		return "-- ms"
+	case rtt < 100*time.Microsecond:
+		return "<0.1 ms"
+	case rtt < 10*time.Millisecond:
+		const step = 100 * time.Microsecond
+		tenths := rtt.Round(step) / step
+		return fmt.Sprintf("%d.%d ms", tenths/10, tenths%10)
+	default:
+		return fmt.Sprintf("%d ms", rtt.Round(time.Millisecond).Milliseconds())
+	}
 }
 
 func snapshotHUD(s bridge.State) hudSnapshot {
@@ -39,6 +56,7 @@ func snapshotHUD(s bridge.State) hudSnapshot {
 		mode:       s.KBMMode,
 		hotkey:     s.KBMHotkey,
 		volPct:     int(math.Round(100 * s.Volume)),
+		latency:    latencyText(s.NetworkRTT),
 		muted:      s.Muted,
 		micEnabled: s.MicEnabled,
 		micActive:  s.MicActive,
@@ -212,9 +230,9 @@ func (h *hudWindow) draw(s bridge.State) {
 	// Top Xbox green accent bar & divider line.
 	c.round(0, 0, float64(wLog), 2, 0, 0x107c10)
 	c.dot(20, 22, 4.2, accent)
-	c.round(134, 10, 1, 24, 0, 0x333840)
+	c.round(127, 10, 1, 24, 0, 0x333840)
 
-	// Volume pill (x=146..244)
+	// Volume
 	volBg, volFg := uint32(0x252930), uint32(primary)
 	volGlyph := "\ue767"
 	volText := fmt.Sprintf("%.0f%%", 100*s.Volume)
@@ -225,9 +243,9 @@ func (h *hudWindow) draw(s bridge.State) {
 			volText = "静音"
 		}
 	}
-	c.round(146, 9, 98, 26, 8, volBg)
+	c.round(138, 9, 82, 26, 8, volBg)
 
-	// Microphone pill (x=254..352)
+	// Microphone
 	micBg, micFg := uint32(0x252930), uint32(secondary)
 	micText := "麦关"
 	switch {
@@ -238,24 +256,31 @@ func (h *hudWindow) draw(s bridge.State) {
 	case s.MicEnabled:
 		micBg, micFg, micText = 0x3d3624, 0xf5cc78, "开麦中"
 	}
-	c.round(254, 9, 98, 26, 8, micBg)
+	c.round(228, 9, 82, 26, 8, micBg)
 
-	// Toggle hotkey pill (x=362..572)
-	c.round(362, 9, 210, 26, 8, 0x1e3528)
+	// Network RTT and return shortcut
+	c.round(318, 9, 100, 26, 8, 0x252930)
+	c.round(426, 9, 146, 26, 8, 0x1e3528)
 
 	// Separator between status row and shortcut hint row.
 	c.round(16, 43, float64(wLog-32), 1, 0, 0x2b3036)
 
 	// Text & icons (after all pixel writes).
-	c.text(32, 9, 96, 26, left, primary, yahei, 13, 600, modeText)
+	c.text(30, 9, 94, 26, left, primary, yahei, 12, 600, modeText)
 
-	c.glyph(152, 9, 24, 26, volFg, 14, volGlyph)
-	c.text(176, 9, 62, 26, center, volFg, segoe, 13, 600, volText)
+	c.glyph(144, 9, 22, 26, volFg, 14, volGlyph)
+	c.text(166, 9, 48, 26, center, volFg, segoe, 13, 600, volText)
 
-	c.glyph(260, 9, 24, 26, micFg, 14, "\ue720")
-	c.text(284, 9, 62, 26, center, micFg, yahei, 12, 600, micText)
+	c.glyph(234, 9, 22, 26, micFg, 14, "\ue720")
+	c.text(256, 9, 48, 26, center, micFg, yahei, 12, 600, micText)
 
-	c.text(368, 9, 198, 26, center, accent, yahei, 12, 600, "切回电脑 "+s.KBMHotkey)
+	c.text(324, 9, 34, 26, center, secondary, yahei, 12, 400, "延迟")
+	c.text(358, 9, 54, 26, center, primary, segoe, 13, 600, latencyText(s.NetworkRTT))
+	shortcut := s.KBMHotkey
+	if len(shortcut) <= 12 {
+		shortcut = "切回电脑 " + shortcut
+	}
+	c.text(432, 9, 134, 26, center, accent, yahei, 12, 600, shortcut)
 
 	// Row 2: In-capture audio/mic & emergency shortcuts.
 	c.text(16, 47, wLog-32, 20, center, secondary, yahei, 11, 400, "Ctrl+Alt+↑/↓ 调音量 · Ctrl+Alt+M 静音 · Ctrl+Alt+V 开关麦 · 笔记本音量键直通 · Ctrl+Shift+Esc 紧急退出")

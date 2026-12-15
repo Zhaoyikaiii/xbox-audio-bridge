@@ -71,3 +71,22 @@ func TestIsConsoleEnded(t *testing.T) {
 		t.Fatal("ordinary network error should still allow reconnect")
 	}
 }
+
+func TestNetworkRTTRefresh(t *testing.T) {
+	b := &Controller{state: State{KBMHUD: true}}
+	var updates []time.Duration
+	b.OnChange(func() { updates = append(updates, b.State().NetworkRTT) })
+	b.updateNetworkRTT(time.Millisecond)
+	if len(updates) != 0 || b.State().NetworkRTT != time.Millisecond {
+		t.Fatal("hidden HUD should cache the sample without a refresh")
+	}
+	b.state.KBMActive = true
+	b.updateNetworkRTT(3 * time.Millisecond)
+	b.updateNetworkRTT(3 * time.Millisecond)
+	b.updateNetworkRTT(0)
+	b.state.KBMHUD = false
+	b.updateNetworkRTT(time.Millisecond)
+	if len(updates) != 2 || updates[0] != 3*time.Millisecond || updates[1] != 0 {
+		t.Fatal(updates)
+	}
+}

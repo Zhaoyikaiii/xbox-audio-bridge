@@ -3,12 +3,18 @@ package tray
 import (
 	"math"
 	"unsafe"
+
+	"xboxpipe/internal/bridge"
 )
 
 const (
 	cardWidth   = 368
 	cardHeight  = 318
 	footerY     = 270
+	guideX      = 36
+	guideY      = 36
+	retryX      = 284
+	quitX       = 332
 	sliderLeft  = 70
 	sliderRight = 282
 )
@@ -29,10 +35,39 @@ const (
 	quit
 	show
 	openLog
+	sleepConsole
+	wakeConsole
+	toggleDetails
+	guideButton
+	more
 )
 
-func hit(x, y int) action {
+func inButton(x, y, cx, cy, radius int) bool {
+	dx, dy := x-cx, y-cy
+	return dx*dx+dy*dy <= radius*radius
+}
+
+func canRetry(s bridge.State) bool {
+	return s.Status != bridge.Suspending && s.Status != bridge.Waking && s.Status != bridge.Paused
+}
+
+func flyoutHit(x, y int, s bridge.State) action {
 	switch {
+	case inButton(x, y, guideX, guideY, 24):
+		if s.Status == bridge.Connected {
+			return guideButton
+		}
+		if s.CanWake() {
+			return wakeConsole
+		}
+		return nothing
+	case inButton(x, y, retryX, guideY, 20):
+		if canRetry(s) {
+			return reconnect
+		}
+		return nothing
+	case inButton(x, y, quitX, guideY, 20):
+		return quit
 	case y >= 0 && y < 72 && x >= 0 && x < cardWidth:
 		return header
 	case y >= 84 && y < 130:
@@ -50,18 +85,16 @@ func hit(x, y int) action {
 		}
 		return keyboardMouse
 	case y >= footerY && y < footerY+36:
-		if x >= 16 && x < 216 {
+		if x >= 16 && x < 304 {
 			return devices
 		}
-		if x >= 220 && x < 292 {
-			return reconnect
-		}
-		if x >= 296 && x < 352 {
-			return quit
+		if inButton(x, y, quitX, footerY+18, 19) {
+			return more
 		}
 	}
 	return nothing
 }
+
 func gainAt(x int) float64 {
 	pct := math.Round(200 * float64(x-sliderLeft) / (sliderRight - sliderLeft))
 	if math.Abs(pct-100) <= 3 {

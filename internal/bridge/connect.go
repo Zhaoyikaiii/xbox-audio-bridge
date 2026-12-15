@@ -15,9 +15,10 @@ import (
 )
 
 type connection struct {
-	console  xhome.Console
-	service  *xhome.Client
-	transfer func(context.Context) (string, error)
+	console    xhome.Console
+	service    *xhome.Client
+	transfer   func(context.Context) (string, error)
+	readStatus func(context.Context) (xal.ConsoleStatus, error)
 }
 
 func Consoles(ctx context.Context, auth xal.Client) ([]xhome.Console, error) {
@@ -31,12 +32,14 @@ func resolve(ctx context.Context, auth xal.Client, o *Options) ([]xhome.Console,
 		return nil, nil, err
 	}
 	// Chat SDP can race keepalive. Serialize refreshes and token rotation.
-	var tokenMu sync.Mutex
+	var tokenMu, refreshMu sync.Mutex
 	service := &xhome.Client{HTTP: auth.HTTP, Base: tokens.BaseURI, Bearer: func(ctx context.Context, force bool) (string, error) {
 		tokenMu.Lock()
 		defer tokenMu.Unlock()
 		if force || !tokens.Valid(time.Now()) {
+			refreshMu.Lock()
 			fresh, err := auth.Credentials(ctx, force)
+			refreshMu.Unlock()
 			o.diagnostic("credentials refresh after_401=%t result=%q", force, result(err))
 			if err != nil {
 				return "", err
@@ -66,11 +69,34 @@ func resolve(ctx context.Context, auth xal.Client, o *Options) ([]xhome.Console,
 			return nil, nil, err
 		}
 	}
-	return list, &connection{console: console, service: service, transfer: func(ctx context.Context) (string, error) {
-		tokenMu.Lock()
-		refresh := tokens.Refresh
-		tokenMu.Unlock()
-		return auth.Transfer(ctx, refresh)
+	var reader *xal.ConsoleReader
+	readStatus := func(ctx context.Context) (xal.ConsoleStatus, error) {
+		if reader == nil {
+			// Serialize token rotation without delaying keepalives that
+			// already have a valid streaming ticket.
+			refreshMu.Lock()
+			var err error
+			reader, err = auth.NewConsoleReader(ctx)
+			refreshMu.Unlock()
+			if err != nil {
+				return xal.ConsoleStatus{}, err
+			}
+		}
+		status, err := reader.Read(ctx, console.ID)
+		if transport.IsStatus(err, 401) || transport.IsStatus(err, 403) {
+			reader = nil
+		}
+		return status, err
+	}
+	return list, &connection{console: console, service: service, readStatus: readStatus, transfer: func(ctx context.Context) (string, error) {
+		// A previous status check may have rotated the stored credential.
+		refreshMu.Lock()
+		current, err := auth.Store.Load()
+		refreshMu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		return auth.Transfer(ctx, current.Refresh)
 	}}, nil
 }
 

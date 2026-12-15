@@ -10,6 +10,7 @@ import (
 
 	"xboxpipe/internal/rtc"
 	"xboxpipe/internal/transport"
+	"xboxpipe/internal/xal"
 	"xboxpipe/internal/xhome"
 )
 
@@ -38,6 +39,12 @@ func result(err error) string {
 		return "console_disconnected"
 	case errors.As(err, &status):
 		return fmt.Sprintf("HTTP %d", status.Code)
+	case errors.Is(err, xal.ErrRemoteDisabled):
+		return "remote_management_disabled"
+	case errors.Is(err, xal.ErrPowerRejected):
+		return "power_rejected"
+	case errors.Is(err, xal.ErrPowerUnknown):
+		return "power_unconfirmed"
 	case errors.As(err, &dns):
 		return "dns"
 	case errors.Is(err, context.DeadlineExceeded):

@@ -11,7 +11,15 @@ import (
 	"xboxpipe/internal/audio"
 )
 
+func isolateSettings(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("HOME", dir)
+}
+
 func TestController(t *testing.T) {
+	isolateSettings(t)
 	opts, err := Parse(nil, true)
 	if err != nil || opts.Mic || !opts.Reconnect || opts.Volume != 1 || opts.Buffer != 30 {
 		t.Fatal(opts, err)
@@ -74,6 +82,7 @@ func TestVoiceFlags(t *testing.T) {
 }
 
 func TestControllerDevices(t *testing.T) {
+	isolateSettings(t)
 	b := New(Options{})
 	defer b.Stop()
 	if ds, err := audio.Devices(); err == nil && len(ds) > 0 {
@@ -89,6 +98,7 @@ func TestControllerDevices(t *testing.T) {
 }
 
 func TestControllerReconnectStop(t *testing.T) {
+	isolateSettings(t)
 	// Invalid proxy keeps this test entirely offline.
 	b := New(Options{Tray: true, Proxy: "!"})
 	defer b.Stop()
@@ -120,6 +130,7 @@ func TestControllerReconnectStop(t *testing.T) {
 }
 
 func TestConcurrentControls(t *testing.T) {
+	isolateSettings(t)
 	b := New(Options{})
 	defer b.Stop()
 	var wg sync.WaitGroup

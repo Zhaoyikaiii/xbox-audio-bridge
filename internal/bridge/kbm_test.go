@@ -16,25 +16,28 @@ type fakeInput struct {
 	calls               []string
 	events              chan<- kbm.Event
 	mode                string
+	mapping             kbm.KeyMap
 	binding             kbm.Hotkey
+	reserved            uint32
 	sensitivity         float64
 	failStart, failSend bool
 }
 
 func (d *fakeInput) SetHotkey(h kbm.Hotkey) error {
-	if h.VK == 'Q' {
+	if d.reserved != 0 && h.VK == d.reserved {
 		return errors.New("reserved")
 	}
 	d.binding = h
 	return nil
 }
 func (d *fakeInput) SetSensitivity(v float64) error { d.sensitivity = v; return nil }
-func (d *fakeInput) StartMode(mode string, v float64, events chan<- kbm.Event) error {
+func (d *fakeInput) StartMode(mode string, v float64, mapping kbm.KeyMap, events chan<- kbm.Event) error {
 	d.calls = append(d.calls, "start")
 	if d.failStart {
 		return errors.New("hook failed")
 	}
 	d.mode = mode
+	d.mapping = mapping
 	d.events = events
 	return nil
 }
@@ -202,7 +205,7 @@ func TestKBMPreferences(t *testing.T) {
 	t.Setenv("HOME", dir)
 	b := New(Options{Tray: true})
 	defer b.Stop()
-	d := new(fakeInput)
+	d := &fakeInput{reserved: 'Q'}
 	b.input.device = d
 	if b.KBMHotkey() != "Ctrl+Alt+X" || b.MouseSensitivity() != 1 {
 		t.Fatal(b.State())

@@ -272,7 +272,7 @@ func (c *Capture) Start(sensitivity float64, frames chan<- rtc.GamepadState) err
 	})
 }
 
-func (c *Capture) StartMode(mode string, sensitivity float64, events chan<- Event) error {
+func (c *Capture) StartMode(mode string, sensitivity float64, mapping KeyMap, events chan<- Event) error {
 	return c.call(func() error {
 		if c.hotkey.VK == 0 || events == nil {
 			return errors.New("请先设置可用的切换快捷键")
@@ -284,6 +284,7 @@ func (c *Capture) StartMode(mode string, sensitivity float64, events chan<- Even
 		useNative := config.NormalizeKBMMode(mode) == config.KBMModeNative
 		c.input = inputState{
 			hotkey:    c.hotkey,
+			mapping:   mapping,
 			useNative: useNative,
 			mapper:    *NewMapper(sensitivity),
 			native:    *NewNativeTracker(sensitivity),

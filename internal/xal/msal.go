@@ -161,35 +161,57 @@ func (c Client) pollDeviceCode(ctx context.Context, dc DeviceCode) (liveToken, e
 }
 
 func (c Client) refreshMSAL(ctx context.Context, t *config.Tokens) error {
-	if t.Refresh == "" {
-		return errors.New("invalid credentials, run login")
-	}
-	form := url.Values{
-		"client_id":     {msalClientID},
-		"grant_type":    {"refresh_token"},
-		"refresh_token": {t.Refresh},
-		"scope":         {msalScope},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, msalTokenURL, strings.NewReader(form.Encode()))
+	access, err := c.refreshAccess(ctx, t)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Cache-Control", "no-store, must-revalidate, no-cache")
+	return c.exchangeMSALForXHome(ctx, t, access)
+}
+
+// Stream and console management use different Xbox tickets. Keep the shared
+// Microsoft refresh token up to date before exchanging either ticket.
+func (c Client) refreshAccess(ctx context.Context, t *config.Tokens) (string, error) {
+	if t.Refresh == "" {
+		return "", errors.New("invalid credentials, run login")
+	}
 	var tok liveToken
-	if _, err := transport.Do(c.HTTP, req, &tok); err != nil {
-		return fmt.Errorf("refresh failed (run login if expired): %w", err)
+	var err error
+	if t.AuthMode == msalAuthMode {
+		tok, err = c.refreshMSALToken(ctx, t.Refresh)
+	} else {
+		tok, err = c.oauth(ctx, url.Values{"client_id": {appID}, "grant_type": {"refresh_token"}, "refresh_token": {t.Refresh}, "scope": {scope}})
+	}
+	if err != nil {
+		return "", fmt.Errorf("refresh failed (run login if expired): %w", err)
 	}
 	if tok.Access == "" {
-		return errors.New("Microsoft did not return an access token on refresh")
+		return "", errors.New("Microsoft did not return an access token on refresh")
 	}
 	if tok.Refresh != "" && tok.Refresh != t.Refresh {
 		t.Refresh = tok.Refresh
 		if err := c.Store.Save(*t); err != nil {
-			return err
+			return "", err
 		}
 	}
-	return c.exchangeMSALForXHome(ctx, t, tok.Access)
+	return tok.Access, nil
+}
+
+func (c Client) refreshMSALToken(ctx context.Context, refresh string) (liveToken, error) {
+	form := url.Values{
+		"client_id":     {msalClientID},
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {refresh},
+		"scope":         {msalScope},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, msalTokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return liveToken{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Cache-Control", "no-store, must-revalidate, no-cache")
+	var tok liveToken
+	_, err = transport.Do(c.HTTP, req, &tok)
+	return tok, err
 }
 
 func (c Client) exchangeMSALForXHome(ctx context.Context, t *config.Tokens, accessToken string) error {
@@ -197,6 +219,21 @@ func (c Client) exchangeMSALForXHome(ctx context.Context, t *config.Tokens, acce
 }
 
 func (c Client) exchangeRPSForXHome(ctx context.Context, t *config.Tokens, rpsTicket string) error {
+	xsts, err := c.exchangeXSTS(ctx, rpsTicket, "http://gssv.xboxlive.com/")
+	if err != nil {
+		return err
+	}
+	return c.finishXHomeLogin(ctx, t, xsts.Token)
+}
+
+type xstsTicket struct {
+	Token         string
+	DisplayClaims struct {
+		XUI []struct{ UHS string }
+	}
+}
+
+func (c Client) exchangeXSTS(ctx context.Context, rpsTicket, audience string) (xstsTicket, error) {
 	var userAuth struct{ Token string }
 	if err := c.postXboxWebJSON(ctx, xboxUserAuthURL, object{
 		"Properties": object{
@@ -207,27 +244,27 @@ func (c Client) exchangeRPSForXHome(ctx context.Context, t *config.Tokens, rpsTi
 		"RelyingParty": "http://auth.xboxlive.com",
 		"TokenType":    "JWT",
 	}, false, &userAuth); err != nil {
-		return err
+		return xstsTicket{}, err
 	}
 	if userAuth.Token == "" {
-		return errors.New("missing Xbox user token")
+		return xstsTicket{}, errors.New("missing Xbox user token")
 	}
 
-	var xsts struct{ Token string }
+	var xsts xstsTicket
 	if err := c.postXboxWebJSON(ctx, xboxXSTSAuthURL, object{
 		"Properties": object{
 			"SandboxId":  "RETAIL",
 			"UserTokens": []string{userAuth.Token},
 		},
-		"RelyingParty": "http://gssv.xboxlive.com/",
+		"RelyingParty": audience,
 		"TokenType":    "JWT",
 	}, true, &xsts); err != nil {
-		return err
+		return xstsTicket{}, err
 	}
 	if xsts.Token == "" {
-		return errors.New("missing XSTS token")
+		return xstsTicket{}, errors.New("missing XSTS token")
 	}
-	return c.finishXHomeLogin(ctx, t, xsts.Token)
+	return xsts, nil
 }
 
 func (c Client) postXboxWebJSON(ctx context.Context, endpoint string, payload any, withXSTSHeaders bool, out any) error {

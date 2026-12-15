@@ -10,6 +10,7 @@ import (
 	"xboxpipe/internal/audio"
 	"xboxpipe/internal/rtc"
 	"xboxpipe/internal/transport"
+	"xboxpipe/internal/xal"
 	"xboxpipe/internal/xhome"
 )
 
@@ -39,22 +40,55 @@ func isConsoleEnded(err error) bool {
 func (b *Controller) Run(parent context.Context) error {
 	b.opts.diagnostic("start reconnect=%t", b.opts.Reconnect)
 	defer b.opts.diagnostic("stop")
+	if b.opts.MicSet || b.opts.VolumeSet {
+		b.scheduleAudioSave()
+	}
 	detach := context.AfterFunc(parent, b.Stop)
 	defer detach()
 	defer b.Stop()
 	b.openInput()
 	defer b.closeInput()
+	return b.runAttempts(parent, b.runConnection, b.consolePower)
+}
+
+func (b *Controller) runAttempts(parent context.Context, connect func(context.Context) error, power func(context.Context, string, bool) error) error {
 	for b.ctx.Err() == nil && parent.Err() == nil {
 		attempt, cancel := context.WithCancel(b.ctx)
 		b.mu.Lock()
 		b.attemptCancel = cancel
+		action, id := b.state.Status, b.state.ConsoleID
 		b.mu.Unlock()
+
+		// The previous attempt has stopped input, closed WebRTC and finished
+		// DELETE. No stream refresh can race the management token exchange.
+		if action == Suspending || action == Waking {
+			command, finish := context.WithTimeout(attempt, 35*time.Second)
+			err := power(command, id, action == Waking)
+			finish()
+			b.opts.diagnostic("console power wake=%t result=%q", action == Waking, result(err))
+			if attempt.Err() != nil {
+				cancel()
+				break
+			}
+			if err != nil || action == Suspending {
+				if err != nil {
+					b.status(PowerFailed, powerMessage(action, err))
+				} else {
+					b.status(Paused, nil)
+				}
+				// Never reconnect after a sleep request, including an uncertain
+				// outcome. Wait for an explicit wake, reconnect or quit.
+				<-attempt.Done()
+				cancel()
+				continue
+			}
+		}
 
 		// Manual reconnect cancels the whole attempt, including backoff or
 		// the wait for login. Resolve credentials and console again on retry.
 		b.status(Connecting, nil)
 		b.opts.diagnostic("connecting")
-		err := b.runConnection(attempt)
+		err := connect(attempt)
 		if attempt.Err() == nil {
 			b.opts.diagnostic("disconnected result=%q", result(err))
 			if isConsoleEnded(err) {
@@ -75,7 +109,7 @@ func (b *Controller) Run(parent context.Context) error {
 			}
 		}
 		if b.ctx.Err() == nil {
-			b.opts.diagnostic("manual reconnect")
+			b.opts.diagnostic("manual session change")
 		}
 		cancel()
 	}
@@ -192,7 +226,7 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 		return err
 	}
 	b.mu.Lock()
-	b.state.Console, b.state.OutputName = conn.console.Name, device.Name
+	b.state.Console, b.state.ConsoleID, b.state.OutputName = conn.console.Name, conn.console.ID, device.Name
 	b.mu.Unlock()
 	b.notify()
 	fmt.Printf("Connecting %s -> %s (PCM cap %d ms)\n", conn.console.Name, device.Name, b.opts.Buffer)
@@ -255,6 +289,14 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 		b.mu.Unlock()
 		b.notify()
 		b.opts.diagnostic("connected")
+		if b.opts.Tray && conn.readStatus != nil {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				b.watchConsole(live, conn.readStatus)
+			}()
+			defer func() { <-done }()
+		}
 		b.micLoop(live, peer)
 	}()
 	defer func() {
@@ -263,8 +305,14 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 		<-micDone
 		b.mu.Lock()
 		b.counters = nil
+		b.state.NetworkRTT = 0
+		b.state.ConsoleStatus = xal.ConsoleStatus{}
+		b.state.StatusChecked = time.Time{}
+		b.state.StatusUnavailable = false
 		b.micCancel = nil
-		b.state.Status = Disconnected
+		if b.state.Status != Suspending {
+			b.state.Status = Disconnected
+		}
 		b.mu.Unlock()
 		b.notify()
 		<-played
@@ -332,6 +380,16 @@ func (b *Controller) keepalive(ctx context.Context, s *xhome.Session) error {
 	}
 }
 
+func (b *Controller) updateNetworkRTT(rtt time.Duration) {
+	b.mu.Lock()
+	refresh := b.panelOpen || (b.state.NetworkRTT != rtt && b.state.KBMActive && b.state.KBMHUD)
+	b.state.NetworkRTT = rtt
+	b.mu.Unlock()
+	if refresh {
+		b.notify()
+	}
+}
+
 func (b *Controller) monitor(ctx context.Context, p *rtc.Peer, ring *audio.Ring, played, kept <-chan error) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -354,6 +412,7 @@ func (b *Controller) monitor(ctx context.Context, p *rtc.Peer, ring *audio.Ring,
 		case err := <-p.Errors:
 			return err
 		case <-p.InputLost:
+			b.updateNetworkRTT(0)
 			if b.KBMEnabled() {
 				b.SetKBMEnabled(false)
 			}
@@ -367,6 +426,9 @@ func (b *Controller) monitor(ctx context.Context, p *rtc.Peer, ring *audio.Ring,
 		case <-b.statsKey:
 			report()
 		case now := <-ticker.C:
+			if b.opts.Tray {
+				b.updateNetworkRTT(p.NetworkRTT())
+			}
 			n := p.Stats.Decoded.Load()
 			if n != decoded {
 				if decoded == 0 {

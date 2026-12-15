@@ -23,6 +23,7 @@ Usage:
 Run login once, enable Remote Play on your Xbox, then run the bridge.
 Output and input devices are numbered separately from 1. * marks each system default.
 Live keys: m mute   v microphone   +/- volume   s stats   q quit   Ctrl+C stop
+Volume, mute and microphone settings are remembered. Use --mic=false to turn the microphone off.
 Use a command with --help for details.`
 
 const credentialProtection = "macOS Keychain"
