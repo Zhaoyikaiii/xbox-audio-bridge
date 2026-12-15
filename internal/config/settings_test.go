@@ -21,7 +21,11 @@ func TestSettings(t *testing.T) {
 			t.Fatal(s, err)
 		}
 	}
-	path := filepath.Join(dir, "xbox-audio-bridge", "settings.json")
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(configDir, "xbox-audio-bridge", "settings.json")
 	if err := os.WriteFile(path, []byte(`{"ToggleHotkey":"F8"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
