@@ -19,7 +19,7 @@ case "$(uname -m)" in
     *) echo "No published build for this Mac." >&2; exit 1 ;;
 esac
 
-base=https://github.com/Zhaoyikaiii/xbox-audio-bridge/releases
+base=https://github.com/Zhaoyikaiii/xboxpipe/releases
 bin="$HOME/.local/bin"
 exe="$bin/xboxpipe"
 if [[ -x "$exe" && -f "$exe" ]]; then

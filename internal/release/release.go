@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	releaseURL   = "https://github.com/Zhaoyikaiii/xbox-audio-bridge/releases"
+	releaseURL   = "https://github.com/Zhaoyikaiii/xboxpipe/releases"
 	archiveLimit = 64 << 20
 	binaryLimit  = 64 << 20
 )

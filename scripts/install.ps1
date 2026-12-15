@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $architecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 if ($architecture -ne 'AMD64') { throw 'The Windows release supports x64.' }
 
-$base = 'https://github.com/Zhaoyikaiii/xbox-audio-bridge/releases'
+$base = 'https://github.com/Zhaoyikaiii/xboxpipe/releases'
 $root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'xboxpipe'
 $bin = Join-Path $root 'bin'
 $exe = Join-Path $bin 'xboxpipe.exe'
