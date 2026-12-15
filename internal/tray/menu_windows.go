@@ -153,6 +153,7 @@ func (w *window) menu() {
 	w.submenu(menu, items, true)
 	addItem(menu, mfSeparator, 0, "")
 	addItem(menu, 0, uintptr(reconnect), "重新连接主机")
+	addItem(menu, 0, uintptr(openLog), "打开诊断日志")
 	addItem(menu, 0, uintptr(quit), "退出")
 	pos := cursor()
 	setForeground.Call(w.hwnd)

@@ -24,7 +24,7 @@ func (b *Controller) status(s Status, err error) {
 	b.state.Status = s
 	b.state.LastError = ""
 	if err != nil {
-		b.state.LastError = err.Error()
+		b.state.LastError = trayError(err)
 	}
 	b.mu.Unlock()
 	b.notify()
@@ -37,6 +37,8 @@ func isConsoleEnded(err error) bool {
 // Run owns one session at a time. Finish DELETE before manual or automatic
 // reconnect. The tray stays available after a login error for manual retry.
 func (b *Controller) Run(parent context.Context) error {
+	b.opts.diagnostic("start reconnect=%t", b.opts.Reconnect)
+	defer b.opts.diagnostic("stop")
 	detach := context.AfterFunc(parent, b.Stop)
 	defer detach()
 	defer b.Stop()
@@ -51,8 +53,10 @@ func (b *Controller) Run(parent context.Context) error {
 		// Manual reconnect cancels the whole attempt, including backoff or
 		// the wait for login. Resolve credentials and console again on retry.
 		b.status(Connecting, nil)
+		b.opts.diagnostic("connecting")
 		err := b.runConnection(attempt)
 		if attempt.Err() == nil {
+			b.opts.diagnostic("disconnected result=%q", result(err))
 			if isConsoleEnded(err) {
 				b.status(Disconnected, nil)
 				if !b.opts.Tray {
@@ -70,6 +74,9 @@ func (b *Controller) Run(parent context.Context) error {
 				<-attempt.Done()
 			}
 		}
+		if b.ctx.Err() == nil {
+			b.opts.diagnostic("manual reconnect")
+		}
 		cancel()
 	}
 	b.status(Disconnected, nil)
@@ -77,23 +84,61 @@ func (b *Controller) Run(parent context.Context) error {
 	return nil
 }
 
-func (b *Controller) runConnection(ctx context.Context) error {
-	conn, err := b.connect(ctx)
-	if err != nil {
-		return err
+func rejected(err error) bool {
+	return transport.IsStatus(err, 400) || transport.IsStatus(err, 401) || transport.IsStatus(err, 403)
+}
+
+// A stale session may be rejected even after the normal 401 token refresh.
+// Allow one fresh connection until a keepalive succeeds on the new session.
+func (b *Controller) retrySession(err error, renewed bool) (retry, resolve bool) {
+	if !b.opts.Reconnect || isConsoleEnded(err) {
+		return false, false
 	}
-	defer conn.service.HTTP.CloseIdleConnections()
+	if !rejected(err) {
+		return true, false
+	}
+	var keep *keepaliveError
+	if !errors.As(err, &keep) || errors.Is(err, xhome.ErrCredentials) || (renewed && !keep.hadSuccess) {
+		return false, false
+	}
+	return true, true
+}
+
+func (b *Controller) runConnection(ctx context.Context) error {
+	var conn *connection
+	closeConn := func() {
+		if conn != nil {
+			conn.service.HTTP.CloseIdleConnections()
+			conn = nil
+		}
+	}
+	defer closeConn()
 	delay := time.Second
+	renewed := false
 	for ctx.Err() == nil {
+		if conn == nil {
+			var err error
+			conn, err = b.connect(ctx)
+			b.opts.diagnostic("resolve console result=%q", result(err))
+			if err != nil {
+				return err
+			}
+		}
 		start := time.Now()
-		err = b.session(ctx, conn)
-		if ctx.Err() != nil || !b.opts.Reconnect || isConsoleEnded(err) || transport.IsStatus(err, 400) || transport.IsStatus(err, 401) || transport.IsStatus(err, 403) {
+		err := b.session(ctx, conn)
+		retry, resolve := b.retrySession(err, renewed)
+		if ctx.Err() != nil || !retry {
 			return err
+		}
+		if resolve {
+			renewed = true
+			closeConn()
 		}
 		if time.Since(start) > 2*time.Minute {
 			delay = time.Second
 		}
 		fmt.Fprintf(os.Stderr, "%v. Reconnecting in %s...\n", err, delay)
+		b.opts.diagnostic("reconnect delay=%s resolve=%t result=%q", delay, resolve, result(err))
 		b.status(Reconnecting, err)
 		select {
 		case <-ctx.Done():
@@ -159,13 +204,15 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 	play, finishPlay := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	session, err := conn.service.Start(play, conn.console.ID)
 	finishPlay()
+	b.opts.diagnostic("session start result=%q", result(err))
 	if err != nil {
 		return err
 	}
-	defer cleanup(session)
+	defer b.cleanup(session)
 	setup, stopSetup := context.WithTimeout(ctx, 2*time.Minute)
 	defer stopSetup()
 	if err = session.Provision(setup, conn.transfer, func(state string) { b.log("xHome: %s", state) }); err != nil {
+		b.opts.diagnostic("provision result=%q", result(err))
 		return err
 	}
 	ring := audio.NewRing(b.opts.Buffer, &b.levels)
@@ -175,6 +222,7 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 	}
 	defer peer.Close()
 	if err = peer.Connect(setup, session); err != nil {
+		b.opts.diagnostic("peer setup result=%q", result(err))
 		return err
 	}
 	stopSetup()
@@ -206,6 +254,7 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 		}
 		b.mu.Unlock()
 		b.notify()
+		b.opts.diagnostic("connected")
 		b.micLoop(live, peer)
 	}()
 	defer func() {
@@ -221,40 +270,61 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 		<-played
 		<-kept
 	}()
-	return b.monitor(live, peer, ring, played, kept)
+	err = b.monitor(live, peer, ring, played, kept)
+	b.opts.diagnostic("stream ended result=%q decoded=%d lost=%d", result(err), peer.Stats.Decoded.Load(), peer.Stats.Lost.Load())
+	return err
 }
 
-func cleanup(s *xhome.Session) {
+func (b *Controller) cleanup(s *xhome.Session) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	err := s.Delete(ctx)
 	if err != nil && ctx.Err() == nil {
+		b.opts.diagnostic("session delete retry result=%q", result(err))
 		err = s.Delete(ctx)
 	}
+	b.opts.diagnostic("session delete result=%q", result(err))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Warning: could not close xHome session:", err)
 	}
 }
 
+type keepaliveError struct {
+	cause      error
+	hadSuccess bool
+}
+
+func (e *keepaliveError) Error() string { return "keepalive: " + e.cause.Error() }
+func (e *keepaliveError) Unwrap() error { return e.cause }
+
 func (b *Controller) keepalive(ctx context.Context, s *xhome.Session) error {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	failures := 0
+	hadSuccess := false
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := s.Keepalive(ctx); err != nil {
+			start := time.Now()
+			err := s.Keepalive(ctx)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
+				failures++
+				b.opts.diagnostic("keepalive result=%q failures=%d elapsed_ms=%d", result(err), failures, time.Since(start).Milliseconds())
 				if errors.Is(err, xhome.ErrSessionEnded) {
 					return err
 				}
-				failures++
 				if failures >= 2 {
-					return fmt.Errorf("keepalive: %w", err)
+					return &keepaliveError{cause: err, hadSuccess: hadSuccess}
 				}
 				b.log("keepalive: %v", err)
 			} else {
+				b.opts.diagnostic("keepalive result=ok previous_failures=%d elapsed_ms=%d", failures, time.Since(start).Milliseconds())
+				hadSuccess = true
 				failures = 0
 				b.log("keepalive OK")
 			}

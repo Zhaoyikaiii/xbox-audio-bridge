@@ -65,6 +65,7 @@ func Run(ctx context.Context, opts bridge.Options) error {
 		dpiContext.Call(^uintptr(3))
 	} // PER_MONITOR_AWARE_V2
 	opts.Tray = true
+	opts.Diagnostics = diagnosticLog()
 	w := &window{ctrl: bridge.New(opts), dpi: 96}
 	defer w.ctrl.Stop()
 	if err = w.create(); err != nil {
@@ -211,8 +212,8 @@ func (w *window) refresh(op uintptr) error {
 	}
 	if s.Status == bridge.Error && s.LastError != w.lastError {
 		info = s.LastError
-		if strings.Contains(info, "login") {
-			info = "请先在终端运行 xboxpipe.exe login，登录后点击「重连」。"
+		if strings.Contains(info, "请重新登录") {
+			info += "。请在终端运行 xboxpipe.exe login，登录后点击「重连」。"
 		}
 	}
 	w.lastError = s.LastError
@@ -286,6 +287,10 @@ func (w *window) act(a action) {
 		w.ctrl.SetKBMHUD(!w.ctrl.KBMHUD())
 	case reconnect:
 		w.ctrl.Reconnect()
+	case openLog:
+		if err := w.openLog(); err != nil {
+			w.notify(nimModify, nifInfo, 0, "", "无法打开诊断日志："+err.Error())
+		}
 	case devices:
 		w.menu()
 	case quit:

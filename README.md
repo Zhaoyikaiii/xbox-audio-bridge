@@ -31,6 +31,12 @@ To switch from `xbox-audio-bridge`, run the installer above. xboxpipe can read y
 - On Windows, open `xboxpipe-tray.exe` after signing in. Press `Ctrl+Alt+X` to toggle keyboard and mouse control and `Ctrl+Shift+Esc` to release it immediately.
 - Run `update` to install the latest release or `update --check` to check for it. Restart the Windows tray app after an update.
 
+## Connection diagnostics
+
+On Windows, right-click the tray icon and choose **打开诊断日志** to open `%LOCALAPPDATA%\xboxpipe\logs\tray.log`. The tray records connection events, keepalive timings, HTTP status codes and reconnect attempts. It keeps the current log and one backup (`tray.log.1`), up to 1 MiB each. The logs stay local and exclude credentials, session URLs and response bodies.
+
+After two consecutive keepalive failures, a final HTTP 400, 401 or 403 triggers one fresh connection attempt. A successful keepalive restores that retry. Rejected credential refreshes and explicit session ends still stop automatic reconnect. Use `--reconnect=false` to disable automatic reconnect.
+
 ## Build
 
 Install Go 1.27.5 and `just`. On macOS, also install the Xcode Command Line Tools.

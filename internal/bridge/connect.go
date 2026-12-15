@@ -37,6 +37,7 @@ func resolve(ctx context.Context, auth xal.Client, o *Options) ([]xhome.Console,
 		defer tokenMu.Unlock()
 		if force || !tokens.Valid(time.Now()) {
 			fresh, err := auth.Credentials(ctx, force)
+			o.diagnostic("credentials refresh after_401=%t result=%q", force, result(err))
 			if err != nil {
 				return "", err
 			}

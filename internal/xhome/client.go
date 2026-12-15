@@ -17,6 +17,10 @@ import (
 // ErrSessionEnded indicates the Xbox console or xHome service closed the session.
 var ErrSessionEnded = errors.New("xHome session ended")
 
+// ErrCredentials distinguishes a rejected token refresh from an HTTP error
+// returned by the session endpoint itself.
+var ErrCredentials = errors.New("xHome credentials")
+
 type Client struct {
 	HTTP         *http.Client
 	Base         string
@@ -55,7 +59,7 @@ func (c *Client) request(ctx context.Context, method, path string, payload, out 
 	for retry := false; ; retry = true {
 		token, err := c.Bearer(ctx, retry)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", ErrCredentials, err)
 		}
 		req, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(body))
 		if err != nil {

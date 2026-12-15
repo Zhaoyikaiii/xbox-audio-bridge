@@ -28,6 +28,7 @@ const (
 	reconnect
 	quit
 	show
+	openLog
 )
 
 func hit(x, y int) action {

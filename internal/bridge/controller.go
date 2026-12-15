@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"sync"
@@ -18,6 +19,7 @@ import (
 )
 
 type Options struct {
+	Diagnostics                          *log.Logger
 	Hotkey, KBMMode                      string
 	KBMHUDSet, KBMHUD                    bool
 	MouseSensitivity                     float64

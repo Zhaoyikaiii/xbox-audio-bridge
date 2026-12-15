@@ -3,7 +3,6 @@ package tray
 import (
 	"fmt"
 	"math"
-	"strings"
 	"unsafe"
 
 	"xboxpipe/internal/bridge"
@@ -222,9 +221,6 @@ func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder) 
 	sub, subColor := "xboxpipe", uint32(secondary)
 	if s.LastError != "" {
 		sub, subColor = s.LastError, warn
-		if strings.Contains(sub, "login") {
-			sub = "请先登录，再点击重连"
-		}
 	}
 	c.text(68, 39, 185, 19, left, subColor, segoe, 12, 400, sub)
 	c.text(284, 23, 58, 26, center, light, yahei, 12, 500, label)
