@@ -6,8 +6,6 @@ Play Xbox game audio on your PC or Mac over your local network using Xbox Remote
 
 Enable **Remote features** under **Settings → Devices & connections** on your Xbox. Connect your computer and console to the same network.
 
-Use these commands once a release includes xboxpipe.
-
 **Windows 10/11 (x64)**
 
 ```powershell
@@ -22,9 +20,9 @@ installer="$(curl -fsSL https://github.com/Zhaoyikaiii/xboxpipe/releases/latest/
 
 The installer verifies the download and starts xboxpipe. Follow the device-code prompt to sign in on first launch.
 
-For a manual install, extract the archive and run `.\xboxpipe.exe start` on Windows or `./xboxpipe start` on macOS. For v0.2.0, use the `xbox-audio-bridge` executable with `start`. Download the archive for your system from [GitHub Releases](https://github.com/Zhaoyikaiii/xboxpipe/releases/latest).
+For a manual install, extract the archive and run `.\xboxpipe.exe start` on Windows or `./xboxpipe start` on macOS. Download the archive for your system from [GitHub Releases](https://github.com/Zhaoyikaiii/xboxpipe/releases/latest).
 
-To switch from `xbox-audio-bridge`, install a release that includes xboxpipe. It can read your existing credentials and settings.
+To switch from `xbox-audio-bridge`, run the installer above. xboxpipe can read your existing credentials and settings.
 
 ## Use
 
