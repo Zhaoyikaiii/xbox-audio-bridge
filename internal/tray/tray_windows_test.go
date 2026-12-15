@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"xbox-audio-bridge/internal/bridge"
+	"xboxpipe/internal/bridge"
 )
 
 func TestFlyoutPlacement(t *testing.T) {

@@ -5,7 +5,7 @@
     <key>CFBundleIdentifier</key>
     <string>io.github.zhaoyikaiii.xbox-audio-bridge</string>
     <key>CFBundleName</key>
-    <string>Xbox Audio Bridge</string>
+    <string>xboxpipe</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Send microphone audio to your Xbox while voice chat is enabled.</string>
 </dict>

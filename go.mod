@@ -1,4 +1,4 @@
-module xbox-audio-bridge
+module xboxpipe
 
 go 1.27.5
 

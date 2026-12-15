@@ -10,7 +10,7 @@ import (
 
 	"github.com/pion/webrtc/v4"
 
-	"xbox-audio-bridge/internal/audio"
+	"xboxpipe/internal/audio"
 )
 
 func TestGamepadEncoding(t *testing.T) {

@@ -1,6 +1,6 @@
 set windows-shell := ["powershell.exe", "-NoProfile", "-Command"]
 
-name := "xbox-audio-bridge"
+name := "xboxpipe"
 target_arch := `go env GOARCH`
 archive := name + "-" + os() + "-" + target_arch
 version := env("RELEASE_VERSION", "dev")

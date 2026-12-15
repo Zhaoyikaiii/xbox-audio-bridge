@@ -21,12 +21,12 @@ esac
 
 base=https://github.com/Zhaoyikaiii/xbox-audio-bridge/releases
 bin="$HOME/.local/bin"
-exe="$bin/xbox-audio-bridge"
+exe="$bin/xboxpipe"
 if [[ -x "$exe" && -f "$exe" ]]; then
     "$exe" update
 else
     mkdir -p "$bin"
-    stage="$(mktemp -d "$bin/.xbox-audio-bridge-install.XXXXXXXX")"
+    stage="$(mktemp -d "$bin/.xboxpipe-install.XXXXXXXX")"
     trap 'rm -rf -- "$stage"' EXIT
     latest="$(curl -fsSL --proto '=https' --proto-redir '=https' --max-time 30 -o /dev/null -w '%{url_effective}' "$base/latest")"
     tag="${latest#"$base/tag/"}"
@@ -34,22 +34,22 @@ else
         echo "Could not resolve the latest release tag." >&2
         exit 1
     fi
-    asset="xbox-audio-bridge-macos-$arch.tar.gz"
+    asset="xboxpipe-macos-$arch.tar.gz"
     curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 -o "$stage/SHA256SUMS" "$base/download/$tag/SHA256SUMS"
     curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 -o "$stage/$asset" "$base/download/$tag/$asset"
     (
         cd "$stage"
         awk -v asset="$asset" '$2 == asset {print; count++} END {if (count != 1) exit 1}' SHA256SUMS > checksum
         shasum -a 256 -c checksum
-        tar -xzf "$asset" xbox-audio-bridge
-        /usr/bin/codesign --verify xbox-audio-bridge
+        tar -xzf "$asset" xboxpipe
+        /usr/bin/codesign --verify xboxpipe
     )
-    if ! ln "$stage/xbox-audio-bridge" "$exe"; then
+    if ! ln "$stage/xboxpipe" "$exe"; then
         [[ -x "$exe" && -f "$exe" ]]
     fi
     rm -rf -- "$stage"
     trap - EXIT
-    printf 'Installed Xbox Audio Bridge in %s.\n' "$bin"
+    printf 'Installed xboxpipe in %s.\n' "$bin"
 fi
 
 if [[ "${1:-}" != --install-only ]]; then

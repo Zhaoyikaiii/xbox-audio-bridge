@@ -45,27 +45,27 @@ jobs:
       - name: Verify Windows executable
         if: runner.os == 'Windows'
         run: |
-          $actual = dist/bin/xbox-audio-bridge.exe --version
+          $actual = dist/bin/xboxpipe.exe --version
           if ($actual -cne $env:RELEASE_VERSION) { throw "Version mismatch: $actual" }
           $tokens = $null
           $parseErrors = $null
           $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts/install.ps1).Path, [ref]$tokens, [ref]$parseErrors)
           if ($parseErrors.Count) { throw ($parseErrors -join "`n") }
-          dist/bin/xbox-audio-bridge.exe --help
-          dist/bin/xbox-audio-bridge.exe devices
+          dist/bin/xboxpipe.exe --help
+          dist/bin/xboxpipe.exe devices
       - name: Verify macOS executable
         if: runner.os == 'macOS'
         run: |
-          test "$(dist/bin/xbox-audio-bridge --version)" = "$RELEASE_VERSION"
+          test "$(dist/bin/xboxpipe --version)" = "$RELEASE_VERSION"
           bash -n scripts/install.sh
-          codesign --verify dist/bin/xbox-audio-bridge
-          otool -P dist/bin/xbox-audio-bridge | grep -q NSMicrophoneUsageDescription
-          dist/bin/xbox-audio-bridge --help
-          dist/bin/xbox-audio-bridge devices
+          codesign --verify dist/bin/xboxpipe
+          otool -P dist/bin/xboxpipe | grep -q NSMicrophoneUsageDescription
+          dist/bin/xboxpipe --help
+          dist/bin/xboxpipe devices
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
-          path: dist/xbox-audio-bridge-${{ matrix.asset }}.${{ matrix.extension }}
+          path: dist/xboxpipe-${{ matrix.asset }}.${{ matrix.extension }}
           if-no-files-found: error
 
   publish:
@@ -85,8 +85,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          sha256sum xbox-audio-bridge-* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest xbox-audio-bridge-* SHA256SUMS ../scripts/install.ps1 ../scripts/install.sh
+          sha256sum xboxpipe-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest xboxpipe-* SHA256SUMS ../scripts/install.ps1 ../scripts/install.sh
 
   smoke-install:
     needs: publish
@@ -100,7 +100,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           & ([scriptblock]::Create((irm "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/install.ps1"))) -InstallOnly
-          $exe = Join-Path $env:LOCALAPPDATA 'xbox-audio-bridge/bin/xbox-audio-bridge.exe'
+          $exe = Join-Path $env:LOCALAPPDATA 'xboxpipe/bin/xboxpipe.exe'
           if ((& $exe --version) -cne $env:GITHUB_REF_NAME) { throw 'Installed version mismatch' }
           & $exe update --check
       - name: Install from the public macOS command
@@ -108,6 +108,6 @@ jobs:
         run: |
           installer="$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh")"
           /bin/bash -c "$installer" -- --install-only
-          exe="$HOME/.local/bin/xbox-audio-bridge"
+          exe="$HOME/.local/bin/xboxpipe"
           test "$("$exe" --version)" = "$GITHUB_REF_NAME"
           "$exe" update --check

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"xbox-audio-bridge/internal/config"
-	"xbox-audio-bridge/internal/kbm"
-	"xbox-audio-bridge/internal/rtc"
+	"xboxpipe/internal/config"
+	"xboxpipe/internal/kbm"
+	"xboxpipe/internal/rtc"
 )
 
 type fakeInput struct {

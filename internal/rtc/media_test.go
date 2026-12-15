@@ -8,7 +8,7 @@ import (
 	"github.com/pion/interceptor"
 	"github.com/tphakala/go-opus/opus"
 
-	"xbox-audio-bridge/internal/audio"
+	"xboxpipe/internal/audio"
 )
 
 // Independent gopus v0.2.11 encoder, 48 kHz 20 ms stereo, 64 kbps CBR,

@@ -8,6 +8,7 @@ static CFMutableDictionaryRef tokenQuery(void) {
 	CFMutableDictionaryRef query = CFDictionaryCreateMutable(
 		NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
+	// Reuse the existing Keychain item after the command rename.
 	CFDictionarySetValue(query, kSecAttrService, CFSTR("xbox-audio-bridge"));
 	CFDictionarySetValue(query, kSecAttrAccount, CFSTR("tokens"));
 	return query;

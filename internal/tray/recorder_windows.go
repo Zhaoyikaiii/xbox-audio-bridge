@@ -1,6 +1,6 @@
 package tray
 
-import "xbox-audio-bridge/internal/kbm"
+import "xboxpipe/internal/kbm"
 
 type recorder struct {
 	active, rightCtrl bool

@@ -7,10 +7,10 @@ import (
 	"os"
 	"time"
 
-	"xbox-audio-bridge/internal/audio"
-	"xbox-audio-bridge/internal/rtc"
-	"xbox-audio-bridge/internal/transport"
-	"xbox-audio-bridge/internal/xhome"
+	"xboxpipe/internal/audio"
+	"xboxpipe/internal/rtc"
+	"xboxpipe/internal/transport"
+	"xboxpipe/internal/xhome"
 )
 
 func (b *Controller) log(format string, args ...any) {

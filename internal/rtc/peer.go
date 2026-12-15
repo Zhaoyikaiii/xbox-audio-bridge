@@ -11,7 +11,7 @@ import (
 	"github.com/pion/interceptor"
 	"github.com/pion/webrtc/v4"
 
-	"xbox-audio-bridge/internal/audio"
+	"xboxpipe/internal/audio"
 )
 
 type Signaling interface {

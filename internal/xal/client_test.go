@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"xbox-audio-bridge/internal/config"
+	"xboxpipe/internal/config"
 )
 
 type memoryStore struct{ tokens config.Tokens }

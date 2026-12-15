@@ -11,10 +11,10 @@ import (
 	"os"
 	"sync"
 
-	"xbox-audio-bridge/internal/audio"
-	"xbox-audio-bridge/internal/config"
-	"xbox-audio-bridge/internal/kbm"
-	"xbox-audio-bridge/internal/rtc"
+	"xboxpipe/internal/audio"
+	"xboxpipe/internal/config"
+	"xboxpipe/internal/kbm"
+	"xboxpipe/internal/rtc"
 )
 
 type Options struct {

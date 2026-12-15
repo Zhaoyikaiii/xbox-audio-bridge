@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"xbox-audio-bridge/internal/rtc"
+	"xboxpipe/internal/rtc"
 )
 
 func TestHotkeys(t *testing.T) {

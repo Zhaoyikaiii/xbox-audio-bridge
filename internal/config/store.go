@@ -26,6 +26,7 @@ func appConfigDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Keep the existing storage path for settings and Windows credentials.
 	return filepath.Join(dir, "xbox-audio-bridge"), nil
 }
 

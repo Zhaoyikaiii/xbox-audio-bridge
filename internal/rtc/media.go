@@ -8,7 +8,7 @@ import (
 	"github.com/pion/webrtc/v4"
 	"github.com/tphakala/go-opus/opus"
 
-	"xbox-audio-bridge/internal/audio"
+	"xboxpipe/internal/audio"
 )
 
 const mtu = 4096

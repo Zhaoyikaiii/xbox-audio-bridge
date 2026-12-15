@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"xbox-audio-bridge/internal/config"
-	"xbox-audio-bridge/internal/kbm"
+	"xboxpipe/internal/config"
+	"xboxpipe/internal/kbm"
 )
 
 const keyboardMouseAvailable = true

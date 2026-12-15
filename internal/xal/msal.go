@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"xbox-audio-bridge/internal/config"
-	"xbox-audio-bridge/internal/transport"
+	"xboxpipe/internal/config"
+	"xboxpipe/internal/transport"
 )
 
 const (

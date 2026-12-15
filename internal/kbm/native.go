@@ -3,8 +3,8 @@ package kbm
 import (
 	"math"
 
-	"xbox-audio-bridge/internal/config"
-	"xbox-audio-bridge/internal/rtc"
+	"xboxpipe/internal/config"
+	"xboxpipe/internal/rtc"
 )
 
 type EventKind uint8

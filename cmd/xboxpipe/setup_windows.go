@@ -18,11 +18,11 @@ import (
 
 	"golang.org/x/sys/windows/registry"
 
-	"xbox-audio-bridge/internal/xal"
+	"xboxpipe/internal/xal"
 )
 
 const (
-	protocolDesc   = "URL:Xbox Audio Bridge Auth Protocol"
+	protocolDesc   = "URL:xboxpipe Auth Protocol"
 	callbackHeader = "X-Callback-Nonce"
 )
 
@@ -47,6 +47,7 @@ func appConfigDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Reuse the existing browser protocol backup and callback paths.
 	return filepath.Join(dir, "xbox-audio-bridge"), nil
 }
 
@@ -279,7 +280,7 @@ func runSetup(unregister, status bool) error {
 		if match {
 			fmt.Println("Status: ready (points to this executable).")
 		} else {
-			fmt.Println("Status: points to a different executable. Run 'xbox-audio-bridge setup' to update.")
+			fmt.Println("Status: points to a different executable. Run 'xboxpipe setup' to update.")
 		}
 		return nil
 	}
@@ -299,7 +300,7 @@ func runSetup(unregister, status bool) error {
 		return err
 	}
 	fmt.Printf("Registered %s:// protocol handler in HKCU (no admin required):\n  %s\n", xal.Scheme, protocolCommand(exe))
-	fmt.Println("You can now run 'xbox-audio-bridge login' and click Continue in your browser for automatic sign-in.")
+	fmt.Println("You can now run 'xboxpipe login' and click Continue in your browser for automatic sign-in.")
 	return nil
 }
 
@@ -401,7 +402,7 @@ func sendAuthCallback(ctx context.Context, rendezvousPath, rawURL string) error 
 	}
 	b, err := os.ReadFile(rendezvousPath)
 	if err != nil {
-		return fmt.Errorf("no active login session found (%w); run 'xbox-audio-bridge login' first", err)
+		return fmt.Errorf("no active login session found (%w); run 'xboxpipe login' first", err)
 	}
 	var rv callbackRendezvous
 	if err := json.Unmarshal(b, &rv); err != nil || rv.Addr == "" || rv.Nonce == "" {

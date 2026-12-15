@@ -19,14 +19,14 @@ func TestProtocolRegisterRestoreAndDelete(t *testing.T) {
 	if _, err := rand.Read(rnd[:]); err != nil {
 		t.Fatal(err)
 	}
-	scheme := "xbox-audio-bridge-test-" + hex.EncodeToString(rnd[:])
+	scheme := "xboxpipe-test-" + hex.EncodeToString(rnd[:])
 	t.Cleanup(func() {
 		_ = deleteKeyTree(registry.CURRENT_USER, protocolKeyPath(scheme))
 	})
 
 	dir := t.TempDir()
 	backupPath := filepath.Join(dir, "protocol-backup.json")
-	exePath := `C:\Test\xbox-audio-bridge.exe`
+	exePath := `C:\Test\xboxpipe.exe`
 
 	// 1. Fresh register & unregister (no prior handler)
 	if err := registerProtocol(scheme, exePath, backupPath); err != nil {
@@ -71,7 +71,7 @@ func TestProtocolRegisterRestoreAndDelete(t *testing.T) {
 	if err := registerProtocol(scheme, exePath, backupPath); err != nil {
 		t.Fatalf("register over foreign: %v", err)
 	}
-	if err := registerProtocol(scheme, `C:\Moved\xbox-audio-bridge.exe`, backupPath); err != nil {
+	if err := registerProtocol(scheme, `C:\Moved\xboxpipe.exe`, backupPath); err != nil {
 		t.Fatalf("re-register: %v", err)
 	}
 	restored, err = unregisterProtocol(scheme, backupPath)

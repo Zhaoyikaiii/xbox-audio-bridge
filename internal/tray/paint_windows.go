@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"xbox-audio-bridge/internal/bridge"
+	"xboxpipe/internal/bridge"
 )
 
 const (
@@ -219,7 +219,7 @@ func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder) 
 	side := uintptr(scale(c.dpi, 36))
 	drawIcon.Call(c.dc, uintptr(scale(c.dpi, 20)), offset, c.logo, side, side, 0, 0, 3)
 	c.text(68, 13, 181, 26, left, primary, yahei, 17, 600, name)
-	sub, subColor := "Xbox Audio Bridge", uint32(secondary)
+	sub, subColor := "xboxpipe", uint32(secondary)
 	if s.LastError != "" {
 		sub, subColor = s.LastError, warn
 		if strings.Contains(sub, "login") {

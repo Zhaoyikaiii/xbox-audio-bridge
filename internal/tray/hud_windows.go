@@ -7,12 +7,12 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"xbox-audio-bridge/internal/bridge"
-	"xbox-audio-bridge/internal/config"
+	"xboxpipe/internal/bridge"
+	"xboxpipe/internal/config"
 )
 
 const (
-	hudClassName     = "XboxAudioBridge.HUD"
+	hudClassName     = "XboxPipe.HUD"
 	hudNativeWidth   = 588
 	hudNativeHeight  = 72
 	hudGamepadWidth  = 588

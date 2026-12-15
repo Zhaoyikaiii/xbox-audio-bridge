@@ -9,12 +9,12 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-	"xbox-audio-bridge/internal/bridge"
+	"xboxpipe/internal/bridge"
 )
 
 const (
-	className = "XboxAudioBridge.Flyout"
-	title     = "Xbox Audio Bridge"
+	className = "XboxPipe.Flyout"
+	title     = "xboxpipe"
 )
 
 type window struct {
@@ -47,6 +47,7 @@ func Message(text string) {
 func Run(ctx context.Context, opts bridge.Options) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	// Use the same mutex as older releases so only one tray can run.
 	mutex, err := windows.CreateMutex(nil, false, wide(`Local\XboxAudioBridgeTray`))
 	if mutex != 0 {
 		defer windows.CloseHandle(mutex)
@@ -211,7 +212,7 @@ func (w *window) refresh(op uintptr) error {
 	if s.Status == bridge.Error && s.LastError != w.lastError {
 		info = s.LastError
 		if strings.Contains(info, "login") {
-			info = "请先在终端运行 xbox-audio-bridge.exe login，登录后点击「重连」。"
+			info = "请先在终端运行 xboxpipe.exe login，登录后点击「重连」。"
 		}
 	}
 	w.lastError = s.LastError

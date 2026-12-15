@@ -4,7 +4,7 @@ import (
 	"math"
 	"unsafe"
 
-	"xbox-audio-bridge/internal/bridge"
+	"xboxpipe/internal/bridge"
 )
 
 type variant uint8

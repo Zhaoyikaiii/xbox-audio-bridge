@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"xbox-audio-bridge/internal/audio"
-	"xbox-audio-bridge/internal/rtc"
-	"xbox-audio-bridge/internal/xhome"
+	"xboxpipe/internal/audio"
+	"xboxpipe/internal/rtc"
+	"xboxpipe/internal/xhome"
 )
 
 func TestConsoleSelection(t *testing.T) {

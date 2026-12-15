@@ -1,4 +1,4 @@
-// Package release finds and installs published Xbox Audio Bridge builds.
+// Package release finds and installs published xboxpipe builds.
 package release
 
 import (
@@ -116,9 +116,9 @@ type build struct {
 func target(goos, arch string) (build, error) {
 	switch {
 	case goos == "windows" && arch == "amd64":
-		return build{"xbox-audio-bridge-windows-amd64.zip", []string{"xbox-audio-bridge.exe", "xbox-audio-bridge-tray.exe"}}, nil
+		return build{"xboxpipe-windows-amd64.zip", []string{"xboxpipe.exe", "xboxpipe-tray.exe"}}, nil
 	case goos == "darwin" && (arch == "arm64" || arch == "amd64"):
-		return build{"xbox-audio-bridge-macos-" + arch + ".tar.gz", []string{"xbox-audio-bridge"}}, nil
+		return build{"xboxpipe-macos-" + arch + ".tar.gz", []string{"xboxpipe"}}, nil
 	default:
 		return build{}, fmt.Errorf("no published build for %s/%s", goos, arch)
 	}
@@ -172,7 +172,7 @@ func (c Client) Update(ctx context.Context, executable, current string) (string,
 	if !strings.EqualFold(filepath.Base(executable), build.files[0]) {
 		return "", false, fmt.Errorf("rename this executable to %s before updating", build.files[0])
 	}
-	lock, err := os.OpenFile(filepath.Join(dir, ".xbox-audio-bridge-update.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := os.OpenFile(filepath.Join(dir, ".xboxpipe-update.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return "", false, fmt.Errorf("open update lock: %w", err)
 	}
@@ -196,7 +196,7 @@ func (c Client) Update(ctx context.Context, executable, current string) (string,
 	if err := verifyChecksum(manifest, data, build.archive); err != nil {
 		return tag, false, err
 	}
-	stage, err := os.MkdirTemp(dir, ".xbox-audio-bridge-update-")
+	stage, err := os.MkdirTemp(dir, ".xboxpipe-update-")
 	if err != nil {
 		return tag, false, err
 	}

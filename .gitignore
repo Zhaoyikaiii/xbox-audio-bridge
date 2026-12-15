@@ -1,8 +1,8 @@
-/xbox-audio-bridge.exe
-/xbox-audio-bridge-tray.exe
+/xboxpipe.exe
+/xboxpipe-tray.exe
 # go build renames a running Windows binary before replacing it.
-/xbox-audio-bridge.exe~
-/xbox-audio-bridge-tray.exe~
+/xboxpipe.exe~
+/xboxpipe-tray.exe~
 *.test.exe
 tokens.json
 /dist/

@@ -8,15 +8,15 @@ import (
 	"os/exec"
 )
 
-const help = `Xbox Audio Bridge  |  Remote Play audio for macOS
+const help = `xboxpipe  |  Remote Play audio for macOS
 Usage:
-  xbox-audio-bridge login [--proxy URL] [--no-browser]
-  xbox-audio-bridge consoles [--proxy URL]
-  xbox-audio-bridge devices
-  xbox-audio-bridge start [same options as run; signs in if needed]
-  xbox-audio-bridge update [--check]
-  xbox-audio-bridge --version
-  xbox-audio-bridge run [--console ID_OR_NAME] [--device NAME_OR_INDEX]
+  xboxpipe login [--proxy URL] [--no-browser]
+  xboxpipe consoles [--proxy URL]
+  xboxpipe devices
+  xboxpipe start [same options as run; signs in if needed]
+  xboxpipe update [--check]
+  xboxpipe --version
+  xboxpipe run [--console ID_OR_NAME] [--device NAME_OR_INDEX]
       [--volume 1.0] [--buffer-ms 30] [--proxy URL] [--stats] [--verbose]
       [--reconnect=true] [--mic] [--mic-device NAME_OR_INDEX]
 

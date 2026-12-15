@@ -11,24 +11,24 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"xbox-audio-bridge/internal/bridge"
-	"xbox-audio-bridge/internal/tray"
+	"xboxpipe/internal/bridge"
+	"xboxpipe/internal/tray"
 )
 
-const help = `Xbox Audio Bridge  |  Remote Play audio for Windows
+const help = `xboxpipe  |  Remote Play audio for Windows
 Usage:
-  xbox-audio-bridge login [--method msal|xal] [--proxy URL] [--no-browser]
-  xbox-audio-bridge setup [--status] [--unregister]
-  xbox-audio-bridge consoles [--proxy URL]
-  xbox-audio-bridge devices
-  xbox-audio-bridge start [same options as run; signs in if needed]
-  xbox-audio-bridge update [--check]
-  xbox-audio-bridge --version
-  xbox-audio-bridge run [--console ID_OR_NAME] [--device NAME_OR_INDEX]
+  xboxpipe login [--method msal|xal] [--proxy URL] [--no-browser]
+  xboxpipe setup [--status] [--unregister]
+  xboxpipe consoles [--proxy URL]
+  xboxpipe devices
+  xboxpipe start [same options as run; signs in if needed]
+  xboxpipe update [--check]
+  xboxpipe --version
+  xboxpipe run [--console ID_OR_NAME] [--device NAME_OR_INDEX]
       [--volume 1.0] [--buffer-ms 30] [--proxy URL] [--stats] [--verbose]
       [--reconnect=true] [--mic] [--mic-device NAME_OR_INDEX]
       [--hotkey Ctrl+Alt+X] [--kbm-mode native|gamepad] [--kbm-hud=true] [--mouse-sens 1.0]
-  xbox-audio-bridge tray [same options as run]
+  xboxpipe tray [same options as run]
 
 Run login once (uses Microsoft device code by default), enable Remote Play on your Xbox, then run the bridge.
 Output and input devices are numbered separately from 1. * marks each Windows default.
@@ -104,7 +104,7 @@ func prompt(ctx context.Context, link string, noBrowser bool) (string, error) {
 	if registered && callbackCh != nil {
 		fmt.Print("Waiting for automatic browser callback (click Continue -> Open), or paste the ms-xal-... URL and press Enter: ")
 	} else {
-		fmt.Println("Tip: run 'xbox-audio-bridge setup' once so browser sign-in completes automatically.")
+		fmt.Println("Tip: run 'xboxpipe setup' once so browser sign-in completes automatically.")
 		fmt.Print("Paste the full ms-xal-000000004c20a908://auth/?code=...&state=... URL and press Enter: ")
 	}
 	defer fmt.Println()

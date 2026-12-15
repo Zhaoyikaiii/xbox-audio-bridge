@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"xbox-audio-bridge/internal/config"
-	"xbox-audio-bridge/internal/rtc"
+	"xboxpipe/internal/config"
+	"xboxpipe/internal/rtc"
 )
 
 var (
@@ -125,7 +125,7 @@ func (c *Capture) run(ready chan<- error) {
 		return
 	}
 	c.instance = uintptr(module)
-	name, _ := windows.UTF16PtrFromString("XboxAudioBridge.Input")
+	name, _ := windows.UTF16PtrFromString("XboxPipe.Input")
 	wc := windowClass{Proc: windowProc, Instance: c.instance, Name: name}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	if atom, _, err := registerClass.Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {

@@ -11,7 +11,7 @@ import (
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 
-	"xbox-audio-bridge/internal/audio"
+	"xboxpipe/internal/audio"
 )
 
 // A local SCTP + SRTP peer exercises the real wire path without an Xbox account.

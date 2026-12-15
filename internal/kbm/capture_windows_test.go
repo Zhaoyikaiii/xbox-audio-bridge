@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sys/windows"
 
-	"xbox-audio-bridge/internal/rtc"
+	"xboxpipe/internal/rtc"
 )
 
 // Exercise the real install/teardown path on a fresh, non-interactive
@@ -24,7 +24,7 @@ func TestIsolatedHookLifecycle(t *testing.T) {
 	if old == 0 {
 		t.Fatal(err)
 	}
-	name, _ := windows.UTF16PtrFromString("XboxAudioBridgeTest-" + uuid.NewString())
+	name, _ := windows.UTF16PtrFromString("XboxPipeTest-" + uuid.NewString())
 	desktop, _, err := user.NewProc("CreateDesktopW").Call(uintptr(unsafe.Pointer(name)), 0, 0, 0, 0x1ff, 0)
 	if desktop == 0 {
 		t.Fatal(err)

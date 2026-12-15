@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"xbox-audio-bridge/internal/config"
+	"xboxpipe/internal/config"
 )
 
 func TestMSALDeviceCodeLoginAndRefresh(t *testing.T) {

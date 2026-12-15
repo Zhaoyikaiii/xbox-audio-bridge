@@ -5,9 +5,9 @@ $architecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 }
 if ($architecture -ne 'AMD64') { throw 'The Windows release supports x64.' }
 
 $base = 'https://github.com/Zhaoyikaiii/xbox-audio-bridge/releases'
-$root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'xbox-audio-bridge'
+$root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'xboxpipe'
 $bin = Join-Path $root 'bin'
-$exe = Join-Path $bin 'xbox-audio-bridge.exe'
+$exe = Join-Path $bin 'xboxpipe.exe'
 if (Test-Path -LiteralPath $exe -PathType Leaf) {
     & $exe update
     if ($LASTEXITCODE -ne 0) { throw "Update failed (exit $LASTEXITCODE)." }
@@ -22,7 +22,7 @@ if (Test-Path -LiteralPath $exe -PathType Leaf) {
             throw 'Could not resolve the latest release tag.'
         }
         $tag = $Matches[1]
-        $asset = 'xbox-audio-bridge-windows-amd64.zip'
+        $asset = 'xboxpipe-windows-amd64.zip'
         $zip = Join-Path $stage $asset
         $manifest = Join-Path $stage 'SHA256SUMS'
         & curl.exe -fsSL --proto '=https' --proto-redir '=https' --max-time 120 -o $manifest "$base/download/$tag/SHA256SUMS"
@@ -39,7 +39,7 @@ if (Test-Path -LiteralPath $exe -PathType Leaf) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $archive = [IO.Compression.ZipFile]::OpenRead($zip)
         try {
-            foreach ($name in @('xbox-audio-bridge.exe', 'xbox-audio-bridge-tray.exe')) {
+            foreach ($name in @('xboxpipe.exe', 'xboxpipe-tray.exe')) {
                 $entry = $archive.GetEntry($name)
                 if ($null -eq $entry -or $entry.Length -le 0 -or $entry.Length -gt 64MB) { throw "Invalid archive entry: $name." }
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $payload $name))
@@ -52,7 +52,7 @@ if (Test-Path -LiteralPath $exe -PathType Leaf) {
         } catch [IO.IOException] {
             if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw }
         }
-        Write-Host "Installed Xbox Audio Bridge in $bin."
+        Write-Host "Installed xboxpipe in $bin."
     } finally {
         # This is a freshly allocated stage directory under the user's install root.
         if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($stage)) -ne [IO.Path]::GetFullPath($root)) {
@@ -64,5 +64,5 @@ if (Test-Path -LiteralPath $exe -PathType Leaf) {
 
 if (!$InstallOnly) {
     & $exe start
-    if ($LASTEXITCODE -ne 0) { throw "Xbox Audio Bridge exited with code $LASTEXITCODE." }
+    if ($LASTEXITCODE -ne 0) { throw "xboxpipe exited with code $LASTEXITCODE." }
 }

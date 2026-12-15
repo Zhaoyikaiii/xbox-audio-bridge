@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"xbox-audio-bridge/internal/bridge"
+	"xboxpipe/internal/bridge"
 )
 
 func run(parent context.Context, b *bridge.Controller) error {

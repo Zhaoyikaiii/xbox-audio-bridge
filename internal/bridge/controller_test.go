@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"xbox-audio-bridge/internal/audio"
+	"xboxpipe/internal/audio"
 )
 
 func TestController(t *testing.T) {

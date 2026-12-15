@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"xbox-audio-bridge/internal/transport"
+	"xboxpipe/internal/transport"
 )
 
 // ErrSessionEnded indicates the Xbox console or xHome service closed the session.

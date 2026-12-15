@@ -1,4 +1,4 @@
-// Command xbox-audio-bridge plays the audio of an Xbox Remote Play session.
+// Command xboxpipe plays the audio of an Xbox Remote Play session.
 package main
 
 import (
@@ -12,12 +12,12 @@ import (
 	"strings"
 	"syscall"
 
-	"xbox-audio-bridge/internal/audio"
-	"xbox-audio-bridge/internal/bridge"
-	"xbox-audio-bridge/internal/config"
-	"xbox-audio-bridge/internal/release"
-	"xbox-audio-bridge/internal/transport"
-	"xbox-audio-bridge/internal/xal"
+	"xboxpipe/internal/audio"
+	"xboxpipe/internal/bridge"
+	"xboxpipe/internal/config"
+	"xboxpipe/internal/release"
+	"xboxpipe/internal/transport"
+	"xboxpipe/internal/xal"
 )
 
 // Set from the GitHub Release tag when packaging.
@@ -177,7 +177,7 @@ func update(ctx context.Context, args []string) error {
 			return err
 		}
 		if newer {
-			fmt.Printf("Update available: %s → %s. Run xbox-audio-bridge update to install it.\n", version, tag)
+			fmt.Printf("Update available: %s → %s. Run xboxpipe update to install it.\n", version, tag)
 		} else {
 			fmt.Printf("Installed: %s. Latest release: %s.\n", version, tag)
 		}

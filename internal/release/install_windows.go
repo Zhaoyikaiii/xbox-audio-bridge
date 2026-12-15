@@ -44,7 +44,7 @@ func replace(stage, dir string, files []string) error {
 			}
 			c.backup = path + ".update-old"
 			if err := os.Remove(c.backup); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return rollback(fmt.Errorf("close any old Xbox Audio Bridge processes and retry: %w", err))
+				return rollback(fmt.Errorf("close any old xboxpipe processes and retry: %w", err))
 			}
 			if err := os.Rename(path, c.backup); err != nil {
 				return rollback(err)

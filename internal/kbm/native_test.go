@@ -3,7 +3,7 @@ package kbm
 import (
 	"testing"
 
-	"xbox-audio-bridge/internal/rtc"
+	"xboxpipe/internal/rtc"
 )
 
 func TestNativeTrackerKeysAndModifiers(t *testing.T) {

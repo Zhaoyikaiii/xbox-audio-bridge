@@ -19,8 +19,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"xbox-audio-bridge/internal/config"
-	"xbox-audio-bridge/internal/transport"
+	"xboxpipe/internal/config"
+	"xboxpipe/internal/transport"
 )
 
 const (

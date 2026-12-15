@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"xbox-audio-bridge/internal/config"
-	"xbox-audio-bridge/internal/transport"
-	"xbox-audio-bridge/internal/xal"
-	"xbox-audio-bridge/internal/xhome"
+	"xboxpipe/internal/config"
+	"xboxpipe/internal/transport"
+	"xboxpipe/internal/xal"
+	"xboxpipe/internal/xhome"
 )
 
 type connection struct {

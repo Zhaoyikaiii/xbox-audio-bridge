@@ -11,7 +11,7 @@ import (
 	"github.com/pion/webrtc/v4/pkg/media"
 	"github.com/tphakala/go-opus/opus"
 
-	"xbox-audio-bridge/internal/audio"
+	"xboxpipe/internal/audio"
 )
 
 // RFC 7587 uses opus/48000/2 even for mono packets.

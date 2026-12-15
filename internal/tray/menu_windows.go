@@ -4,8 +4,8 @@ import (
 	"strings"
 	"unsafe"
 
-	"xbox-audio-bridge/internal/audio"
-	"xbox-audio-bridge/internal/config"
+	"xboxpipe/internal/audio"
+	"xboxpipe/internal/config"
 )
 
 const (
