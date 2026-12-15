@@ -36,9 +36,14 @@ const (
 
 type object = map[string]any
 
+type tokenStore interface {
+	Load() (config.Tokens, error)
+	Save(config.Tokens) error
+}
+
 type Client struct {
 	HTTP         *http.Client
-	Store        config.Store
+	Store        tokenStore
 	PollInterval time.Duration
 }
 

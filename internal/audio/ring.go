@@ -1,4 +1,4 @@
-// Package audio bridges decoded 48 kHz stereo PCM to the Windows render thread.
+// Package audio bridges decoded 48 kHz stereo PCM to the local audio device.
 package audio
 
 import (

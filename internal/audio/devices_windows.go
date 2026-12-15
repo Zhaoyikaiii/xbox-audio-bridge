@@ -2,10 +2,7 @@ package audio
 
 import (
 	"errors"
-	"fmt"
 	"runtime"
-	"strconv"
-	"strings"
 	"syscall"
 	"unsafe"
 
@@ -13,12 +10,6 @@ import (
 	"github.com/moutend/go-wca/pkg/wca"
 	"golang.org/x/sys/windows"
 )
-
-type Device struct {
-	Index    int
-	Name, ID string
-	Default  bool
-}
 
 // Keep the enumerator, clients, buffers and Release calls on one COM thread.
 func withDevices(flow uint32, fn func([]Device, []*wca.IMMDevice) error) error {
@@ -104,30 +95,4 @@ func devices(flow uint32) ([]Device, error) {
 	var devices []Device
 	err := withDevices(flow, func(ds []Device, _ []*wca.IMMDevice) error { devices = ds; return nil })
 	return devices, err
-}
-
-func Select(devices []Device, name string) (Device, error) {
-	var matches []Device
-	for _, d := range devices {
-		if (name == "" && d.Default) || name == strconv.Itoa(d.Index) || name == d.ID {
-			return d, nil
-		}
-		if name != "" && strings.EqualFold(name, d.Name) {
-			matches = append(matches, d)
-		}
-	}
-	if len(matches) == 0 && name != "" {
-		for _, d := range devices {
-			if strings.Contains(strings.ToLower(d.Name), strings.ToLower(name)) {
-				matches = append(matches, d)
-			}
-		}
-	}
-	if len(matches) == 1 {
-		return matches[0], nil
-	}
-	if len(matches) > 1 {
-		return Device{}, fmt.Errorf("ambiguous device %q, use its index", name)
-	}
-	return Device{}, fmt.Errorf("no active device matching %q, check devices", name)
 }

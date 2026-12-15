@@ -116,7 +116,7 @@ func New(ring *audio.Ring, log func(string, ...any)) (*Peer, error) {
 	pc.OnTrack(p.onTrack)
 	// Keep Pion's silent placeholder until the first explicit mic request.
 	p.MicChanged = make(chan struct{}, 1)
-	p.mic.open = func(device string) (source, error) { return audio.OpenCapture(device) }
+	p.mic.open = func(ctx context.Context, device string) (source, error) { return audio.OpenCapture(ctx, device) }
 	if p.mic.audio, err = pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio); err == nil {
 		_, err = pc.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly})
 	}

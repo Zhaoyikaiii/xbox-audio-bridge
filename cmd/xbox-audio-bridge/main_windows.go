@@ -1,4 +1,3 @@
-// Command xbox-audio-bridge plays the audio of an Xbox Remote Play session.
 package main
 
 import (
@@ -8,18 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"golang.org/x/sys/windows"
 
-	"xbox-audio-bridge/internal/audio"
 	"xbox-audio-bridge/internal/bridge"
-	"xbox-audio-bridge/internal/config"
-	"xbox-audio-bridge/internal/transport"
 	"xbox-audio-bridge/internal/tray"
-	"xbox-audio-bridge/internal/xal"
 )
 
 const help = `Xbox Audio Bridge  |  Remote Play audio for Windows
@@ -42,142 +35,37 @@ Keyboard/mouse starts OFF (default native mode). Global toggle Ctrl+Alt+X. Emerg
 --hotkey, --kbm-mode, --kbm-hud and --mouse-sens (0.2 to 3.0) save your preferences for run and tray.
 Use a command with --help for details.`
 
-func main() {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := execute(ctx, os.Args[1:])
-	cancel()
-	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
-	}
-}
+const credentialProtection = "Windows DPAPI"
+const legacyLogin = true
+const controlHelp = "k keyboard/mouse   m mute   v microphone   +/- volume   s stats   q quit"
 
-type options struct {
-	proxy, loginMethod                      string
-	noBrowser, setupStatus, setupUnregister bool
-}
-
-func execute(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Println(help)
-		return nil
-	}
-	var o options
-	cmd := args[0]
-	if cmd == "tray" || cmd == "run" {
-		opts, err := bridge.Parse(args[1:], cmd == "tray")
-		if err != nil {
+func platformCommand(ctx context.Context, args []string) error {
+	switch args[0] {
+	case "setup":
+		fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+		status := fs.Bool("status", false, "show current ms-xal protocol registration status")
+		unregister := fs.Bool("unregister", false, "remove or restore previous ms-xal protocol handler")
+		if err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
-		if opts.Tray {
-			return tray.Run(ctx, opts)
-		}
-		ds, err := audio.Devices()
-		if err != nil {
-			return fmt.Errorf("enumerate Windows outputs: %w", err)
-		}
-		if _, err = audio.Select(ds, opts.Device); err != nil {
-			return err
-		}
-		return run(ctx, bridge.New(opts))
-	}
-	if cmd == "auth-callback" {
+		return runSetup(*unregister, *status)
+	case "auth-callback":
 		if len(args) != 2 {
 			return errors.New("auth-callback requires the redirect URL argument")
 		}
-		rvPath, err := defaultRendezvousPath()
+		path, err := defaultRendezvousPath()
 		if err != nil {
 			return err
 		}
-		return sendAuthCallback(ctx, rvPath, args[1])
-	}
-	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	if cmd != "devices" && cmd != "setup" {
-		fs.StringVar(&o.proxy, "proxy", "", "HTTP(S) or SOCKS5 proxy URL, defaults to environment")
-	}
-	switch cmd {
-	case "setup":
-		fs.BoolVar(&o.setupStatus, "status", false, "show current ms-xal protocol registration status")
-		fs.BoolVar(&o.setupUnregister, "unregister", false, "remove or restore previous ms-xal protocol handler")
-	case "login":
-		fs.StringVar(&o.loginMethod, "method", "msal", "sign-in method: msal (device code, recommended) or xal (browser callback)")
-		fs.BoolVar(&o.noBrowser, "no-browser", false, "only print the sign-in URL")
-	case "consoles", "devices":
+		return sendAuthCallback(ctx, path, args[1])
+	case "tray":
+		opts, err := bridge.Parse(args[1:], true)
+		if err != nil {
+			return err
+		}
+		return tray.Run(ctx, opts)
 	default:
-		return fmt.Errorf("unknown command %q, see --help", cmd)
-	}
-	if err := fs.Parse(args[1:]); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
-	}
-	if cmd == "setup" {
-		return runSetup(o.setupUnregister, o.setupStatus)
-	}
-	if cmd == "devices" {
-		ds, err := audio.Devices()
-		if err != nil {
-			return fmt.Errorf("enumerate Windows outputs: %w", err)
-		}
-		printDevices("Output Devices", ds)
-		ds, err = audio.InputDevices()
-		if err != nil {
-			return fmt.Errorf("enumerate Windows inputs: %w", err)
-		}
-		printDevices("Input (Microphone) Devices", ds)
-		return nil
-	}
-	httpClient, err := transport.Client(o.proxy)
-	if err != nil {
-		return err
-	}
-	defer httpClient.CloseIdleConnections()
-	store, err := config.Default()
-	if err != nil {
-		return err
-	}
-	auth := xal.Client{HTTP: httpClient, Store: store}
-	if cmd == "login" {
-		switch strings.ToLower(strings.TrimSpace(o.loginMethod)) {
-		case "", "msal":
-			err = auth.LoginDeviceCode(ctx, func(dc xal.DeviceCode) {
-				fmt.Printf("\nOpen in browser: %s\nEnter code:      %s\n\nWaiting for Microsoft sign-in confirmation...\n", dc.VerificationURI, dc.UserCode)
-				if !o.noBrowser {
-					openBrowser(dc.VerificationURI)
-				}
-			})
-		case "xal":
-			err = auth.Login(ctx, func(link string) (string, error) { return prompt(ctx, link, o.noBrowser) })
-		default:
-			return fmt.Errorf("unknown --method %q (expected msal or xal)", o.loginMethod)
-		}
-		if err == nil {
-			fmt.Println("Signed in. Credentials protected with Windows DPAPI.")
-		}
-		return err
-	}
-	list, err := bridge.Consoles(ctx, auth)
-	if err != nil {
-		return err
-	}
-	for _, c := range list {
-		fmt.Printf("%s  %s  %s  %s\n", c.Name, c.ID, c.Model, c.Power)
-	}
-	return nil
-}
-
-func printDevices(title string, ds []audio.Device) {
-	fmt.Println(title)
-	if len(ds) == 0 {
-		fmt.Println("  No active devices.")
-	}
-	for _, d := range ds {
-		mark := " "
-		if d.Default {
-			mark = "*"
-		}
-		fmt.Printf("%s [%d] %s\n", mark, d.Index, d.Name)
+		return unknownCommand(args[0])
 	}
 }
 

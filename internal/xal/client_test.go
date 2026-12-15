@@ -11,13 +11,20 @@ import (
 	"io"
 	"math/big"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"xbox-audio-bridge/internal/config"
 )
+
+type memoryStore struct{ tokens config.Tokens }
+
+func (s *memoryStore) Load() (config.Tokens, error) { return s.tokens, nil }
+func (s *memoryStore) Save(tokens config.Tokens) error {
+	s.tokens = tokens
+	return nil
+}
 
 func TestXALSignature(t *testing.T) {
 	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), bytes.Repeat([]byte{0x11}, 32))
@@ -173,7 +180,7 @@ func TestLoginRefreshAndTransfer(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(reply))}, nil
 	})
-	c := Client{HTTP: &http.Client{Transport: mock}, Store: config.Store{Path: filepath.Join(t.TempDir(), "tokens.json")}}
+	c := Client{HTTP: &http.Client{Transport: mock}, Store: &memoryStore{}}
 	err := c.Login(t.Context(), func(link string) (string, error) {
 		if link != "https://example.test/login" {
 			t.Fatal(link)

@@ -29,7 +29,7 @@ type microphone struct {
 	mu         sync.Mutex
 	closed     bool
 	audio      *webrtc.RTPTransceiver
-	open       func(string) (source, error)
+	open       func(context.Context, string) (source, error)
 	chat       chatSignaling
 	requestID  int
 	track      *webrtc.TrackLocalStaticSample
@@ -185,7 +185,7 @@ func (p *Peer) SetMicEnabled(ctx context.Context, enabled bool, device string) (
 	if err != nil {
 		return err
 	}
-	src, err := m.open(device)
+	src, err := m.open(ctx, device)
 	if err != nil {
 		return err
 	}
@@ -194,7 +194,7 @@ func (p *Peer) SetMicEnabled(ctx context.Context, enabled bool, device string) (
 		return err
 	}
 	live, cancel := context.WithCancel(context.Background())
-	// Release WASAPI immediately even if the last network write is stalled.
+	// Release the microphone immediately even if the last network write stalls.
 	closeSource := sync.OnceValue(src.Close)
 	m.cancel = func() { cancel(); closeSource() }
 	m.device, m.done = device, make(chan struct{})

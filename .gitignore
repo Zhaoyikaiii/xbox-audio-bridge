@@ -5,3 +5,4 @@
 /xbox-audio-bridge-tray.exe~
 *.test.exe
 tokens.json
+/dist/

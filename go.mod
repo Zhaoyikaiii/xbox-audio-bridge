@@ -3,6 +3,7 @@ module xbox-audio-bridge
 go 1.27.5
 
 require (
+	github.com/gen2brain/malgo v0.11.28
 	github.com/go-ole/go-ole v1.3.0
 	github.com/google/uuid v1.6.0
 	github.com/moutend/go-wca v0.3.0

@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -14,10 +15,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Frame is one 20 ms mono Opus input frame. Channel sends copy the samples,
-// so neither WASAPI memory nor a mutable scratch buffer escapes the producer.
-type Frame [Rate / 50]int16
-
 type Capture struct {
 	frames   chan Frame
 	done     chan struct{}
@@ -27,7 +24,10 @@ type Capture struct {
 	event    windows.Handle
 }
 
-func OpenCapture(name string) (*Capture, error) {
+func OpenCapture(ctx context.Context, name string) (*Capture, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	c := &Capture{frames: make(chan Frame, 2), done: make(chan struct{})}
 	ready := make(chan struct{})
 	go func() {

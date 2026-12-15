@@ -197,7 +197,9 @@ func TestKBMTransitions(t *testing.T) {
 }
 
 func TestKBMPreferences(t *testing.T) {
-	t.Setenv("APPDATA", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("HOME", dir)
 	b := New(Options{Tray: true})
 	defer b.Stop()
 	d := new(fakeInput)
@@ -229,6 +231,9 @@ func TestKBMPreferences(t *testing.T) {
 		if _, err := Parse(args, false); err == nil {
 			t.Fatal(args)
 		}
+	}
+	if !keyboardMouseAvailable {
+		return
 	}
 	o, err := Parse([]string{"--hotkey=ctrl+shift+f22", "--mouse-sens=0"}, true)
 	if err != nil || o.Hotkey != "Ctrl+Shift+F22" || math.Abs(o.MouseSensitivity-.2) > 1e-6 {

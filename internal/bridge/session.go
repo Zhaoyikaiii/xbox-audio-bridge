@@ -124,7 +124,7 @@ func (b *Controller) play(ctx context.Context, ring *audio.Ring) error {
 		}
 		render, cancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
-		go func() { done <- audio.Play(render, d, ring, func(info string) { b.log("WASAPI: %s", info) }) }()
+		go func() { done <- audio.Play(render, d, ring, func(info string) { b.log("Audio output: %s", info) }) }()
 		select {
 		case <-b.outputWake:
 			cancel()
@@ -291,7 +291,7 @@ func (b *Controller) monitor(ctx context.Context, p *rtc.Peer, ring *audio.Ring,
 			if err == nil {
 				return ctx.Err()
 			}
-			return fmt.Errorf("WASAPI: %w", err)
+			return fmt.Errorf("audio output: %w", err)
 		case err := <-kept:
 			return err
 		case <-b.statsKey:

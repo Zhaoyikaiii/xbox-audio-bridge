@@ -16,7 +16,7 @@ func TestCaptureHardware(t *testing.T) {
 		t.Skip("set XBOX_TEST_CAPTURE=1 to exercise the default microphone")
 	}
 	for i := 0; i < 2; i++ {
-		c, err := OpenCapture("")
+		c, err := OpenCapture(t.Context(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func TestInputDevices(t *testing.T) {
 			t.Fatal(d)
 		}
 	}
-	if c, err := OpenCapture("nonexistent-mic-5a19e99e"); err == nil {
+	if c, err := OpenCapture(t.Context(), "nonexistent-mic-5a19e99e"); err == nil {
 		c.Close()
 		t.Fatal("opened nonexistent mic")
 	}

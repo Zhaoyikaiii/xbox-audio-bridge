@@ -9,6 +9,7 @@ import (
 func TestSettings(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("APPDATA", dir)
+	t.Setenv("HOME", dir)
 	if s, err := LoadSettings(); err != nil || s != (Settings{ToggleHotkey: "Ctrl+Alt+X", MouseSensitivity: 1, KBMMode: KBMModeNative}) {
 		t.Fatal(s, err)
 	}

@@ -49,11 +49,11 @@ func (s Settings) normalized() Settings {
 }
 
 func settingsPath() (string, error) {
-	store, err := Default()
+	dir, err := appConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(filepath.Dir(store.Path), "settings.json"), nil
+	return filepath.Join(dir, "settings.json"), nil
 }
 
 func LoadSettings() (Settings, error) {

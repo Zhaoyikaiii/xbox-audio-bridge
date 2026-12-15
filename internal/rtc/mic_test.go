@@ -125,7 +125,7 @@ func TestLocalPeerMic(t *testing.T) {
 	}
 	defer p.Close()
 	var src *testMic
-	p.mic.open = func(name string) (source, error) {
+	p.mic.open = func(_ context.Context, name string) (source, error) {
 		if name == "denied" {
 			return nil, errors.New("access denied")
 		}

@@ -35,13 +35,15 @@ func Parse(args []string, tray bool) (Options, error) {
 	}
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.StringVar(&o.Console, "console", "", "console ID or exact name")
-	fs.StringVar(&o.Device, "device", "", "output name or 1-based index (default Windows device)")
-	fs.StringVar(&o.MicDevice, "mic-device", "", "microphone name or 1-based index (default Windows device)")
+	fs.StringVar(&o.Device, "device", "", "output name or 1-based index (default system device)")
+	fs.StringVar(&o.MicDevice, "mic-device", "", "microphone name or 1-based index (default system device)")
 	fs.StringVar(&o.Proxy, "proxy", "", "HTTP(S) or SOCKS5 proxy URL, defaults to environment")
-	fs.StringVar(&o.Hotkey, "hotkey", "", "save global keyboard/mouse toggle (default Ctrl+Alt+X)")
-	fs.StringVar(&o.KBMMode, "kbm-mode", "", "save keyboard/mouse mode: native (default) or gamepad")
-	fs.BoolVar(&o.KBMHUD, "kbm-hud", true, "save floating shortcut overlay while keyboard/mouse is active")
-	fs.Float64Var(&o.MouseSensitivity, "mouse-sens", 0, "save mouse sensitivity (0.2-3.0, default 1.0)")
+	if keyboardMouseAvailable {
+		fs.StringVar(&o.Hotkey, "hotkey", "", "save global keyboard/mouse toggle (default Ctrl+Alt+X)")
+		fs.StringVar(&o.KBMMode, "kbm-mode", "", "save keyboard/mouse mode: native (default) or gamepad")
+		fs.BoolVar(&o.KBMHUD, "kbm-hud", true, "save floating shortcut overlay while keyboard/mouse is active")
+		fs.Float64Var(&o.MouseSensitivity, "mouse-sens", 0, "save mouse sensitivity (0.2-3.0, default 1.0)")
+	}
 	fs.IntVar(&o.Buffer, "buffer-ms", 30, "PCM queue cap in milliseconds (10-250)")
 	fs.Float64Var(&o.Volume, "volume", 1, "gain from 0 to 2")
 	fs.BoolVar(&o.Mic, "mic", false, "enable voice after connecting (default off)")

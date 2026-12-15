@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -70,7 +69,7 @@ func TestMSALDeviceCodeLoginAndRefresh(t *testing.T) {
 		return nil, nil
 	})
 
-	store := config.Store{Path: filepath.Join(t.TempDir(), "tokens.json")}
+	store := &memoryStore{}
 	c := Client{HTTP: &http.Client{Transport: mock}, Store: store, PollInterval: time.Millisecond}
 	if err := c.LoginDeviceCode(t.Context(), func(dc DeviceCode) { gotCode = dc }); err != nil {
 		t.Fatalf("LoginDeviceCode: %v", err)
@@ -110,7 +109,7 @@ func TestSISUMissingTitleFallsBackToRPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := config.Store{Path: filepath.Join(t.TempDir(), "tokens.json")}
+	store := &memoryStore{}
 	c := Client{HTTP: &http.Client{Transport: mock}, Store: store}
 	tok := config.Tokens{AuthMode: xalAuthMode, Refresh: "r"}
 	err = c.authorize(t.Context(), key, &tok, "live-access", "dev", "sess")
