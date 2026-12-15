@@ -2,6 +2,21 @@
 
 Play Xbox game audio on your PC or Mac over your local network using Xbox Remote Play. Video stays on HDMI, and your controller can stay connected to the console. The microphone starts off on first use.
 
+## Windows screenshots
+
+Tap the lit Xbox button to switch between the tray controls and console details.
+
+<p align="center">
+  <img src="docs/flyout.png" width="368" alt="Windows tray panel with volume, microphone, keyboard and mouse controls, and audio output selection">
+  <img src="docs/console-status.png" width="368" alt="Console details showing storage usage, remote features, media playback and audio packet loss">
+</p>
+
+The HUD shows audio settings, round-trip latency and shortcuts while you control the Xbox with your keyboard and mouse. The screenshots use sample data.
+
+<p align="center">
+  <img src="docs/hud.png" width="588" alt="Keyboard and mouse HUD showing volume, microphone status, latency and the shortcut to return control to Windows">
+</p>
+
 ## Install
 
 Enable **Remote features** under **Settings → Devices & connections** on your Xbox. Connect your computer and console to the same network.
