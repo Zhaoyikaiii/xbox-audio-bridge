@@ -90,6 +90,8 @@ For custom bindings, pass comma-separated Windows-to-Xbox key pairs such as `--x
 
 ### Console status on Windows
 
+The tray shows the last reported power state and elapsed wait while Xbox prepares the stream. With automatic reconnect enabled, an Xbox reported as on gets one fresh attempt after 20 seconds without progress in the provisioning step. A cold boot or a server queue gets more time. Before retrying, the tray closes the previous session and checks that the same console still reports being on. If preparation fails again, use the top-right retry button.
+
 The Xbox button glows white when connected, turns gray when the stream ends or the console reports sleep or shutdown, and lights up red on a connection or power error. A gray light alone does not confirm that the console is off. The panel shows free space and the same round-trip latency as the HUD.
 
 Tap the lit Xbox button for power state, storage usage, remote management, streaming, media playback and audio packet loss. Tap again or press Esc to return. The top-right buttons reconnect and exit. Click the device name to select an audio output or use the menu button for more options. While connected, the open panel refreshes console information every 30 seconds and streaming statistics every second. A failed status check leaves the stream running.

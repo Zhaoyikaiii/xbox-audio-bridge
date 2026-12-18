@@ -17,6 +17,9 @@ import (
 // ErrSessionEnded indicates the Xbox console or xHome service closed the session.
 var ErrSessionEnded = errors.New("xHome session ended")
 
+// ErrProvisionFailed is a terminal response from the session state endpoint.
+var ErrProvisionFailed = errors.New("xHome could not prepare the stream")
+
 // ErrCredentials distinguishes a rejected token refresh from an HTTP error
 // returned by the session endpoint itself.
 var ErrCredentials = errors.New("xHome credentials")
@@ -120,17 +123,26 @@ func (s *Session) wait(ctx context.Context) error {
 	}
 }
 
-func (s *Session) Provision(ctx context.Context, transfer func(context.Context) (string, error), status func(string)) error {
+// Provision reports each poll so callers can bound time spent in a single
+// state. Only state transitions trigger a token transfer.
+func (s *Session) Provision(ctx context.Context, transfer func(context.Context) (string, error), progress func(string) error) error {
 	state := s.initial
 	var previous string
 	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if state != "" && progress != nil {
+			if err := progress(state); err != nil {
+				return err
+			}
+		}
 		if state != "" && state != previous {
-			status(state)
 			switch state {
 			case "Provisioned":
 				return nil
 			case "Failed", "Error":
-				return fmt.Errorf("xHome session %s", state)
+				return ErrProvisionFailed
 			case "ReadyToConnect":
 				token, err := transfer(ctx)
 				if err != nil {
@@ -153,9 +165,12 @@ func (s *Session) Provision(ctx context.Context, transfer func(context.Context) 
 			return err
 		}
 		if len(res.Error) > 0 && string(res.Error) != "null" && string(res.Error) != "false" {
-			return errors.New("xHome reported a session error")
+			return ErrProvisionFailed
 		}
-		state = res.State
+		// An empty poll is not a state change. Keep timing the last state.
+		if res.State != "" {
+			state = res.State
+		}
 	}
 }
 

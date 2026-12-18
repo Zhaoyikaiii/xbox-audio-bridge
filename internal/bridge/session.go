@@ -24,6 +24,7 @@ func (b *Controller) log(format string, args ...any) {
 func (b *Controller) status(s Status, err error) {
 	b.mu.Lock()
 	b.state.Status = s
+	b.state.StreamWait = 0
 	b.state.LastError = ""
 	if err != nil {
 		b.state.LastError = trayError(err)
@@ -134,7 +135,7 @@ func rejected(err error) bool {
 // A stale session may be rejected even after the normal 401 token refresh.
 // Allow one fresh connection until a keepalive succeeds on the new session.
 func (b *Controller) retrySession(err error, renewed bool) (retry, resolve bool) {
-	if !b.opts.Reconnect || isConsoleEnded(err) {
+	if !b.opts.Reconnect || isConsoleEnded(err) || errors.Is(err, errStreamUnavailable) {
 		return false, false
 	}
 	if !rejected(err) {
@@ -239,32 +240,15 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 	b.mu.Unlock()
 	b.notify()
 	fmt.Printf("Connecting %s -> %s (PCM cap %d ms)\n", conn.console.Name, device.Name, b.opts.Buffer)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	// Once play is submitted, allow the bounded HTTP call to return its
-	// session path even if Ctrl+C arrives. Cleanup needs that path.
-	play, finishPlay := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-	session, err := conn.service.Start(play, conn.console.ID)
-	finishPlay()
-	b.opts.diagnostic("session start result=%q", result(err))
+	setup, stopSetup := context.WithTimeout(ctx, 2*time.Minute)
+	defer stopSetup()
+	session, err := b.prepareStream(setup, conn)
 	if err != nil {
 		return err
 	}
 	defer b.cleanup(session)
-	setup, stopSetup := context.WithTimeout(ctx, 2*time.Minute)
-	defer stopSetup()
-	if err = session.Provision(setup, conn.transfer, func(state string) {
-		b.log("xHome: %s", state)
-		switch state {
-		case "WaitingForServer", "Provisioning", "ReadyToConnect", "Provisioned", "Failed", "Error":
-			b.opts.diagnostic("provision state=%s", state)
-		default:
-			b.opts.diagnostic("provision state=other")
-		}
-	}); err != nil {
-		b.opts.diagnostic("provision result=%q", result(err))
-		return err
+	if b.opts.Tray {
+		b.status(Negotiating, nil)
 	}
 	ring := audio.NewRing(b.opts.Buffer, &b.levels)
 	peer, err := rtc.New(ring, b.log)
@@ -343,7 +327,7 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 	return err
 }
 
-func (b *Controller) cleanup(s *xhome.Session) {
+func (b *Controller) cleanup(s *xhome.Session) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	err := s.Delete(ctx)
@@ -355,6 +339,7 @@ func (b *Controller) cleanup(s *xhome.Session) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Warning: could not close xHome session:", err)
 	}
+	return err
 }
 
 type keepaliveError struct {

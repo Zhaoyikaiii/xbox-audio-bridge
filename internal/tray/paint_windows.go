@@ -3,6 +3,7 @@ package tray
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -198,6 +199,15 @@ func headerLine(s bridge.State, hover action, details bool, progress float64) (s
 	switch s.Status {
 	case bridge.Idle:
 		return "轻点 Xbox 键连接，可能唤醒主机", secondary
+	case bridge.Preparing, bridge.Reconnecting:
+		label := "正在准备串流"
+		if s.Status == bridge.Reconnecting {
+			label = "正在重试串流"
+		}
+		if strings.EqualFold(s.ConsoleStatus.Power, "On") {
+			label = "已开机 · " + label
+		}
+		return fmt.Sprintf("%s %d 秒", label, s.StreamWait/time.Second), secondary
 	case bridge.Connected:
 		if details {
 			return consoleSummary(s), secondary
@@ -330,7 +340,7 @@ func (c *canvas) drawControls(s bridge.State, w *window) {
 	case s.MicActive:
 		mic = "已开启 · 正在传送语音"
 	case s.MicEnabled && s.Status != bridge.Connected:
-		mic = "等待主机连接"
+		mic = "等待串流就绪"
 	case s.MicEnabled:
 		mic = "正在开启…"
 	}

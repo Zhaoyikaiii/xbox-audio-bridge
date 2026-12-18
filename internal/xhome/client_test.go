@@ -117,7 +117,7 @@ func TestHomeSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = s.Provision(ctx, func(context.Context) (string, error) { return "transfer", nil }, func(state string) { t.Log(state) })
+	err = s.Provision(ctx, func(context.Context) (string, error) { return "transfer", nil }, func(state string) error { t.Log(state); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

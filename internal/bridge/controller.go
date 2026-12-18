@@ -108,16 +108,19 @@ func Parse(args []string, tray bool) (Options, error) {
 type Status string
 
 const (
-	Idle         Status = "待连接"
-	Connecting   Status = "连接中"
-	Connected    Status = "已连接"
-	Reconnecting Status = "重连中"
-	Error        Status = "连接失败"
-	Disconnected Status = "已断开"
-	Suspending   Status = "休眠中"
-	Paused       Status = "已暂停"
-	Waking       Status = "唤醒中"
-	PowerFailed  Status = "操作失败"
+	Idle          Status = "待连接"
+	Connecting    Status = "连接中"
+	Preparing     Status = "准备串流中"
+	CheckingPower Status = "正在确认主机状态"
+	Negotiating   Status = "正在建立音视频连接"
+	Connected     Status = "已连接"
+	Reconnecting  Status = "重连中"
+	Error         Status = "连接失败"
+	Disconnected  Status = "已断开"
+	Suspending    Status = "休眠中"
+	Paused        Status = "已暂停"
+	Waking        Status = "唤醒中"
+	PowerFailed   Status = "操作失败"
 )
 
 type State struct {
@@ -139,6 +142,7 @@ type State struct {
 	MicActive, MicEnabled, Muted                bool
 	Volume                                      float64
 	NetworkRTT                                  time.Duration
+	StreamWait                                  time.Duration
 	MicPacketsSent, AudioPackets, Lost, Decoded uint64
 }
 

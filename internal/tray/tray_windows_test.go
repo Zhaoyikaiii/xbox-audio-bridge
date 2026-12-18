@@ -108,6 +108,18 @@ func exampleConsole() bridge.State {
 	}
 }
 
+func TestStreamProgressHeader(t *testing.T) {
+	s := exampleConsole()
+	s.Status, s.StreamWait = bridge.Preparing, 12*time.Second
+	if line, _ := headerLine(s, nothing, false, 0); line != "已开机 · 正在准备串流 12 秒" {
+		t.Fatal(line)
+	}
+	s.Status, s.ConsoleStatus.Power = bridge.Reconnecting, ""
+	if line, _ := headerLine(s, nothing, false, 0); line != "正在重试串流 12 秒" {
+		t.Fatal(line)
+	}
+}
+
 func TestFlyoutPower(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -126,6 +138,10 @@ func TestFlyoutPower(t *testing.T) {
 		{bridge.PowerFailed, wakeConsole, reconnect},
 		{bridge.Error, wakeConsole, reconnect},
 		{bridge.Connecting, nothing, reconnect},
+		{bridge.Preparing, nothing, reconnect},
+		{bridge.CheckingPower, nothing, reconnect},
+		{bridge.Reconnecting, nothing, reconnect},
+		{bridge.Negotiating, nothing, reconnect},
 	} {
 		s.Status = tc.status
 		for x, want := range map[int]action{12: tc.guide, 36: tc.guide, 60: tc.guide, 62: header, 150: header, 284: tc.retry, 306: header, 332: quit} {
@@ -173,6 +189,12 @@ func TestFlyoutPower(t *testing.T) {
 					preview(t, &c, prefix+"-error.png")
 				} else if s.Status == bridge.Connecting {
 					preview(t, &c, prefix+"-connecting.png")
+				} else if s.Status == bridge.Preparing {
+					sample := s
+					sample.StreamWait, sample.MicEnabled = 12*time.Second, true
+					c.draw(sample, &window{}, frame)
+					flush.Call()
+					preview(t, &c, prefix+"-preparing.png")
 				}
 			}
 		}

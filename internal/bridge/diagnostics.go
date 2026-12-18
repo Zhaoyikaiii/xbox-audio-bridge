@@ -33,6 +33,12 @@ func result(err error) string {
 		return "ok"
 	case errors.Is(err, context.Canceled):
 		return "canceled"
+	case errors.Is(err, errProvisionStalled):
+		return "provision_stalled"
+	case errors.Is(err, xhome.ErrProvisionFailed):
+		return "provision_failed"
+	case errors.Is(err, errStreamUnavailable):
+		return "stream_unavailable"
 	case errors.Is(err, xhome.ErrSessionEnded):
 		return "session_ended"
 	case errors.Is(err, rtc.ErrConsoleDisconnected):
