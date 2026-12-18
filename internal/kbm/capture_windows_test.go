@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sys/windows"
 
+	"xboxpipe/internal/config"
 	"xboxpipe/internal/rtc"
 )
 
@@ -71,7 +72,7 @@ func TestIsolatedHookLifecycle(t *testing.T) {
 
 func TestExitAndModifiers(t *testing.T) {
 	h, _ := ParseHotkey("Ctrl+Alt+X")
-	s := inputState{hotkey: h}
+	s := inputState{hotkeys: Hotkeys{ControlToggle: h}}
 	s.inherited[LeftCtrl] = true
 	s.inherited['X'] = true
 	if !s.key('X', true) || s.exiting || !s.key('X', false) || s.key(LeftCtrl, false) {
@@ -86,14 +87,14 @@ func TestExitAndModifiers(t *testing.T) {
 		t.Fatal("toggle release")
 	}
 	for _, ctrl := range []uint32{LeftCtrl, RightCtrl} {
-		s = inputState{hotkey: h}
+		s = inputState{hotkeys: Hotkeys{ControlToggle: h}}
 		s.key(ctrl, true)
 		s.key(0xa1, true)
 		if s.key(27, true) || !s.exiting || s.key('A', true) {
 			t.Fatal("emergency escape")
 		}
 	}
-	s = inputState{hotkey: Hotkey{VK: RightCtrl}}
+	s = inputState{hotkeys: Hotkeys{ControlToggle: {VK: RightCtrl}}}
 	if !s.key(RightCtrl, true) || !s.exiting || !s.key(RightCtrl, false) {
 		t.Fatal("RightCtrl")
 	}
@@ -101,7 +102,8 @@ func TestExitAndModifiers(t *testing.T) {
 
 func TestXboxMappingKeepsLocalControls(t *testing.T) {
 	mapping, _ := ParseKeyMap("auto", true)
-	s := inputState{mapping: mapping, useNative: true, hotkey: Hotkey{Modifiers: Ctrl, VK: 'Q'}}
+	keys, _ := LoadHotkeys(config.Settings{ToggleHotkey: "Ctrl+Q"})
+	s := inputState{mapping: mapping, useNative: true, hotkeys: keys}
 	for _, tc := range []struct {
 		key  uint32
 		code uint8
@@ -222,14 +224,14 @@ func TestCapturePump(t *testing.T) {
 		}
 		defer c.Close()
 		h, _ := ParseHotkey("Ctrl+Shift+F23")
-		if err = c.SetHotkey(h); err != nil {
+		if err = c.SetHotkey(ControlToggle, h); err != nil {
 			t.Fatal(err)
 		}
 		if err = c.call(func() error {
 			if c.mouse != 0 || c.keyboard != 0 || c.stopTicks != nil {
 				t.Error("active while off")
 			}
-			postMessage.Call(c.hwnd, 0x312, c.hotkeyID, uintptr(h.VK<<16|h.Modifiers))
+			postMessage.Call(c.hwnd, 0x312, c.hotkeyIDs[ControlToggle], uintptr(h.VK<<16|h.Modifiers))
 			return nil
 		}); err != nil {
 			t.Fatal(err)
@@ -260,7 +262,7 @@ func TestCapturePump(t *testing.T) {
 				t.Fatal("release timeout")
 			}
 		}
-		if err = c.SetHotkey(Hotkey{}); err != nil {
+		if err = c.SetHotkey(ControlToggle, Hotkey{}); err != nil {
 			t.Fatal(err)
 		}
 		c.Close()
@@ -271,7 +273,8 @@ func TestCapturePump(t *testing.T) {
 }
 
 func TestInCaptureAudioMicControlsAndMediaKeys(t *testing.T) {
-	s := inputState{hotkey: Hotkey{Modifiers: Ctrl | Alt, VK: 'X'}, useNative: true, mapper: *NewMapper(1), native: *NewNativeTracker(1)}
+	keys, _ := LoadHotkeys(config.Settings{})
+	s := inputState{hotkeys: keys, useNative: true, mapper: *NewMapper(1), native: *NewNativeTracker(1)}
 	// Hardware laptop volume keys must pass straight through to Windows.
 	for _, vk := range []uint32{0xad, 0xae, 0xaf} {
 		swallow, _, hasEv := s.keyEvent(vk, true)
@@ -310,5 +313,108 @@ func TestInCaptureAudioMicControlsAndMediaKeys(t *testing.T) {
 	swallow, ev, hasEv = s.keyEvent('V', true)
 	if !swallow || !hasEv || ev.Control != ControlMic {
 		t.Fatalf("expected ControlMic")
+	}
+}
+
+func TestGlobalAudioHotkeys(t *testing.T) {
+	// Register real shortcuts but post messages only to our own hidden
+	// window. Do not synthesize keyboard input on the user's desktop.
+	c, err := Open(func(bool, error) { t.Error("audio triggered capture") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	keys, err := LoadHotkeys(config.Settings{
+		VolumeUpHotkey: "Ctrl+Shift+F17", VolumeDownHotkey: "Ctrl+Shift+F18",
+		MuteHotkey: "Ctrl+Shift+F19", MicHotkey: "Ctrl+Shift+F20",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for a := ControlVolUp; a < ControlCount; a++ {
+		if err := c.SetHotkey(a, keys[a]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post := func(a ControlAction) {
+		h := keys[a]
+		postMessage.Call(c.hwnd, 0x312, c.hotkeyIDs[a], uintptr(h.VK<<16|h.Modifiers))
+	}
+	if err := c.call(func() error {
+		for a := ControlVolUp; a < ControlCount; a++ {
+			post(a)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for a := ControlVolUp; a < ControlCount; a++ {
+		select {
+		case got := <-c.Controls():
+			if got != a {
+				t.Fatalf("got %v, want %v", got, a)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("global shortcut timeout", a)
+		}
+	}
+	if err := c.call(func() error {
+		c.events = make(chan Event, 1)
+		post(ControlMic)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.call(func() error {
+		c.events = nil
+		post(ControlMute)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-c.Controls():
+		if got != ControlMute {
+			t.Fatal("duplicate global shortcut during capture", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("did not resume global shortcuts after release")
+	}
+}
+
+func TestCustomAudioBindingsDuringCapture(t *testing.T) {
+	keys, err := LoadHotkeys(config.Settings{ToggleHotkey: "Ctrl+V", MicHotkey: "Ctrl+Alt+V",
+		VolumeUpHotkey: "F8", VolumeDownHotkey: "F9", MuteHotkey: "F10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, native := range []bool{false, true} {
+		s := inputState{hotkeys: keys, useNative: native}
+		for a := ControlVolUp; a <= ControlMute; a++ {
+			v := keys[a].VK
+			for i := range 2 {
+				swallow, ev, ok := s.keyEvent(v, true)
+				if !swallow || ok != (i == 0 || a.Repeats()) || ok && (ev.Kind != EventControl || ev.Control != a) {
+					t.Fatalf("action=%v repeat=%d event=%+v", a, i, ev)
+				}
+			}
+			if swallow, _, ok := s.keyEvent(v, false); !swallow || ok || s.mapper.held[v] || s.native.rawHeld[v] {
+				t.Fatal("audio shortcut leaked to game", a)
+			}
+		}
+		s.key(LeftCtrl, true)
+		s.key(0xa4, true)
+		if _, ev, ok := s.keyEvent('V', true); !ok || ev.Control != ControlMic || s.exiting {
+			t.Fatal("exact binding did not win over toggle")
+		}
+		s.key('V', false)
+		if _, ev, ok := s.keyEvent('M', true); ok && ev.Kind == EventControl || !s.mapper.held['M'] {
+			t.Fatal("old binding still active")
+		}
+		s.key(0xa4, false)
+		s.key('V', true)
+		if !s.exiting {
+			t.Fatal("toggle no longer works")
+		}
 	}
 }

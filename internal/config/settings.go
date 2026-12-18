@@ -19,6 +19,10 @@ const (
 
 type Settings struct {
 	ToggleHotkey     string
+	VolumeUpHotkey   string
+	VolumeDownHotkey string
+	MuteHotkey       string
+	MicHotkey        string
 	MouseSensitivity float64
 	KBMMode          string
 	HideKBMHUD       bool

@@ -95,7 +95,7 @@ func TestGuideColors(t *testing.T) {
 		t.Fatal("reported shutdown still lit")
 	}
 	for _, status := range []bridge.Status{bridge.Error, bridge.PowerFailed} {
-		if guideState(bridge.State{Status: status}) != bridge.Error || iconFor(bridge.State{Status: status}) != faultIcon {
+		if guideState(bridge.State{Status: status}) != bridge.Error || audioIcon(bridge.State{Status: status}) != faultIcon {
 			t.Fatal("missing fault light", status)
 		}
 	}
@@ -114,7 +114,7 @@ func TestStatusLabels(t *testing.T) {
 	if consoleSummary(s) != "电源未知 · 空间未知" || playbackText("") != "未知" || featureText(nil) != "未知" {
 		t.Fatal("unknown fields mistaken for powered off or disabled")
 	}
-	if flyoutHit(guideX, guideY, bridge.State{Status: bridge.Paused, ConsoleID: "test"}) != wakeConsole {
+	if (&window{}).flyoutHit(guideX, guideY, bridge.State{Status: bridge.Paused, ConsoleID: "test"}) != wakeConsole {
 		t.Fatal("paused guide should wake the console")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"unsafe"
 
 	"xboxpipe/internal/bridge"
+	"xboxpipe/internal/kbm"
 )
 
 const (
@@ -29,6 +30,14 @@ const (
 	microphone
 	keyboardMouse
 	recordHotkey
+	recordLouder
+	recordQuieter
+	recordMute
+	recordMic
+	editShortcuts
+	modeMenu
+	sensitivityMenu
+	mappingMenu
 	toggleHUD
 	devices
 	reconnect
@@ -42,6 +51,27 @@ const (
 	more
 )
 
+var recordingActions = [...]action{
+	kbm.ControlToggle:  recordHotkey,
+	kbm.ControlVolUp:   recordLouder,
+	kbm.ControlVolDown: recordQuieter,
+	kbm.ControlMute:    recordMute,
+	kbm.ControlMic:     recordMic,
+}
+
+const shortcutHeight = 32
+
+func shortcutTop(a kbm.ControlAction) int { return 82 + int(a-kbm.ControlToggle)*36 }
+
+func (a action) binding() kbm.ControlAction {
+	for key := kbm.ControlToggle; key < kbm.ControlCount; key++ {
+		if recordingActions[key] == a {
+			return key
+		}
+	}
+	return kbm.ControlNone
+}
+
 func inButton(x, y, cx, cy, radius int) bool {
 	dx, dy := x-cx, y-cy
 	return dx*dx+dy*dy <= radius*radius
@@ -51,7 +81,7 @@ func canRetry(s bridge.State) bool {
 	return s.Status != bridge.Suspending && s.Status != bridge.Waking && s.Status != bridge.Paused
 }
 
-func flyoutHit(x, y int, s bridge.State) action {
+func (w *window) flyoutHit(x, y int, s bridge.State) action {
 	switch {
 	case inButton(x, y, guideX, guideY, 24):
 		if s.Status == bridge.Connected {
@@ -70,6 +100,20 @@ func flyoutHit(x, y int, s bridge.State) action {
 		return quit
 	case y >= 0 && y < 72 && x >= 0 && x < cardWidth:
 		return header
+	case w.details && y < footerY:
+		return nothing
+	case w.shortcuts && !w.details:
+		if x >= 16 && x < 352 {
+			for a := kbm.ControlToggle; a < kbm.ControlCount; a++ {
+				top := shortcutTop(a)
+				if y >= top && y < top+shortcutHeight {
+					return recordingActions[a]
+				}
+			}
+		}
+		if y >= footerY && y < footerY+36 && x >= 16 && x < 352 {
+			return editShortcuts
+		}
 	case y >= 84 && y < 130:
 		if x >= 14 && x < 59 {
 			return mute
@@ -80,9 +124,6 @@ func flyoutHit(x, y int, s bridge.State) action {
 	case y >= 138 && y < 193 && x >= 16 && x < 352:
 		return microphone
 	case y >= 201 && y < 256 && x >= 16 && x < 352:
-		if x >= 224 && x < 283 && y < 233 {
-			return recordHotkey
-		}
 		return keyboardMouse
 	case y >= footerY && y < footerY+36:
 		if x >= 16 && x < 304 {

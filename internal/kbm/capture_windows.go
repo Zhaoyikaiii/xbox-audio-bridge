@@ -69,6 +69,7 @@ type Capture struct {
 	mu             sync.Mutex
 	requests       chan func()
 	done           chan struct{}
+	controls       chan ControlAction
 	bypass         atomic.Bool
 	change         func(bool, error)
 	hwnd, instance uintptr
@@ -76,8 +77,8 @@ type Capture struct {
 	// Thread-local after initialization.
 	msg                    message
 	locked                 bool
-	hotkey                 Hotkey
-	hotkeyID               uintptr
+	hotkeys                Hotkeys
+	hotkeyIDs              [ControlCount]uintptr
 	rightDown              bool
 	keyboard, mouse, focus uintptr
 	input                  inputState
@@ -90,6 +91,9 @@ type Capture struct {
 
 func (c *Capture) isActive() bool { return c.frames != nil || c.events != nil }
 
+// Controls delivers global audio shortcuts in order while Windows owns input.
+func (c *Capture) Controls() <-chan ControlAction { return c.controls }
+
 func (c *Capture) emit(ev Event) {
 	if c.events == nil {
 		return
@@ -101,7 +105,7 @@ func (c *Capture) emit(ev Event) {
 }
 
 func Open(change func(bool, error)) (*Capture, error) {
-	c := &Capture{change: change, requests: make(chan func(), 1), done: make(chan struct{})}
+	c := &Capture{change: change, requests: make(chan func(), 1), done: make(chan struct{}), controls: make(chan ControlAction, 32)}
 	if !owner.CompareAndSwap(nil, c) {
 		return nil, errors.New("键鼠控制已在运行")
 	}
@@ -118,6 +122,7 @@ func (c *Capture) run(ready chan<- error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer close(c.done)
+	defer close(c.controls)
 	defer owner.Store(nil)
 	var module windows.Handle
 	if err := windows.GetModuleHandleEx(2, nil, &module); err != nil {
@@ -145,7 +150,11 @@ func (c *Capture) run(ready chan<- error) {
 		return
 	}
 	defer unregisterSession.Call(hwnd)
-	defer c.bind(Hotkey{})
+	defer func() {
+		for a := ControlToggle; a < ControlCount; a++ {
+			c.bind(a, Hotkey{})
+		}
+	}()
 	defer c.release(false)
 	ready <- nil
 	msg := &c.msg
@@ -213,16 +222,19 @@ func (c *Capture) Close() {
 	}
 }
 
-func (c *Capture) SetHotkey(h Hotkey) error {
-	return c.call(func() error { return c.bind(h) })
+func (c *Capture) SetHotkey(a ControlAction, h Hotkey) error {
+	return c.call(func() error { return c.bind(a, h) })
 }
 
-func (c *Capture) bind(h Hotkey) error {
-	if h == c.hotkey {
+func (c *Capture) bind(a ControlAction, h Hotkey) error {
+	if h == c.hotkeys[a] {
 		return nil
 	}
 	// Register the new binding first so a conflict preserves the old one.
-	id := c.hotkeyID%2 + 1
+	id := uintptr(a) * 2
+	if c.hotkeyIDs[a] == id {
+		id++
+	}
 	switch h.VK {
 	case 0: // suspended for the foreground recorder
 	case RightCtrl:
@@ -230,31 +242,35 @@ func (c *Capture) bind(h Hotkey) error {
 			return err
 		}
 	default:
-		if ok, _, err := registerHotkey.Call(c.hwnd, id, uintptr(h.Modifiers)|0x4000, uintptr(h.VK)); ok == 0 {
+		mods := uintptr(h.Modifiers)
+		if !a.Repeats() {
+			mods |= 0x4000 // MOD_NOREPEAT
+		}
+		if ok, _, err := registerHotkey.Call(c.hwnd, id, mods, uintptr(h.VK)); ok == 0 {
 			return fmt.Errorf("无法注册 %s，请换一个快捷键 (%w)", h, err)
 		}
 	}
-	switch c.hotkey.VK {
+	switch c.hotkeys[a].VK {
 	case 0:
 	case RightCtrl:
 		rawSink(0, keyboardUsage)
 	default:
-		unregisterHotkey.Call(c.hwnd, c.hotkeyID)
+		unregisterHotkey.Call(c.hwnd, c.hotkeyIDs[a])
 	}
-	c.hotkey, c.hotkeyID, c.rightDown = h, id, false
+	c.hotkeys[a], c.hotkeyIDs[a], c.rightDown = h, id, false
 	return nil
 }
 
 func (c *Capture) Start(sensitivity float64, frames chan<- rtc.GamepadState) error {
 	return c.call(func() error {
-		if c.hotkey.VK == 0 || frames == nil {
+		if c.hotkeys[ControlToggle].VK == 0 || frames == nil {
 			return errors.New("请先设置可用的切换快捷键")
 		}
 		if c.isActive() {
 			return errors.New("正在接管键鼠")
 		}
 		c.release(false)
-		c.input = inputState{hotkey: c.hotkey, mapper: *NewMapper(sensitivity), native: *NewNativeTracker(sensitivity)}
+		c.input = inputState{hotkeys: c.hotkeys, mapper: *NewMapper(sensitivity), native: *NewNativeTracker(sensitivity)}
 		c.input.inherit()
 		c.focus, _, _ = foreground.Call()
 		if c.focus == 0 || c.locked {
@@ -274,7 +290,7 @@ func (c *Capture) Start(sensitivity float64, frames chan<- rtc.GamepadState) err
 
 func (c *Capture) StartMode(mode string, sensitivity float64, mapping KeyMap, events chan<- Event) error {
 	return c.call(func() error {
-		if c.hotkey.VK == 0 || events == nil {
+		if c.hotkeys[ControlToggle].VK == 0 || events == nil {
 			return errors.New("请先设置可用的切换快捷键")
 		}
 		if c.isActive() {
@@ -283,7 +299,7 @@ func (c *Capture) StartMode(mode string, sensitivity float64, mapping KeyMap, ev
 		c.release(false)
 		useNative := config.NormalizeKBMMode(mode) == config.KBMModeNative
 		c.input = inputState{
-			hotkey:    c.hotkey,
+			hotkeys:   c.hotkeys,
 			mapping:   mapping,
 			useNative: useNative,
 			mapper:    *NewMapper(sensitivity),
@@ -454,11 +470,26 @@ func captureProc(hwnd, id, wp, lp uintptr) uintptr {
 	if c := owner.Load(); c != nil && hwnd == c.hwnd && hwnd != 0 {
 		switch id {
 		case 0x0312: // WM_HOTKEY
-			if wp == c.hotkeyID && c.hotkey.VK != 0 && uint32(lp>>16) == c.hotkey.VK {
+			a := ControlAction(wp / 2)
+			if a <= ControlNone || a >= ControlCount || wp != c.hotkeyIDs[a] {
+				return 0
+			}
+			h := c.hotkeys[a]
+			if h.VK == 0 || uint32(lp>>16) != h.VK || uint32(lp)&(Alt|Ctrl|Shift|Win) != h.Modifiers {
+				return 0
+			}
+			if a == ControlToggle {
 				if c.isActive() {
 					c.giveBack(nil, false)
 				} else if c.keyboard == 0 {
 					go c.change(true, nil)
+				}
+			} else if !c.isActive() {
+				// During capture the hook already consumed the chord. Never
+				// block the Windows message pump on an audio operation.
+				select {
+				case c.controls <- a:
+				default:
 				}
 			}
 			return 0

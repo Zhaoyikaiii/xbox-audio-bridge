@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"math"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	"xboxpipe/internal/bridge"
 	"xboxpipe/internal/config"
+	"xboxpipe/internal/kbm"
 )
 
 const (
@@ -18,6 +20,8 @@ const (
 	hudNativeHeight  = 72
 	hudGamepadWidth  = 588
 	hudGamepadHeight = 94
+	hudVoiceTimer    = 1
+	hudVoiceDuration = 2 * time.Second
 )
 
 var (
@@ -26,14 +30,17 @@ var (
 )
 
 type hudSnapshot struct {
-	mode       string
-	hotkey     string
-	volPct     int
-	latency    string
-	muted      bool
-	micEnabled bool
-	micActive  bool
-	micErr     bool
+	mode        string
+	captured    bool
+	connected   bool
+	hotkeys     kbm.Hotkeys
+	unavailable [kbm.ControlCount]bool
+	volPct      int
+	latency     string
+	muted       bool
+	micEnabled  bool
+	micActive   bool
+	micErr      bool
 }
 
 func latencyText(rtt time.Duration) string {
@@ -53,14 +60,17 @@ func latencyText(rtt time.Duration) string {
 
 func snapshotHUD(s bridge.State) hudSnapshot {
 	return hudSnapshot{
-		mode:       s.KBMMode,
-		hotkey:     s.KBMHotkey,
-		volPct:     int(math.Round(100 * s.Volume)),
-		latency:    latencyText(s.NetworkRTT),
-		muted:      s.Muted,
-		micEnabled: s.MicEnabled,
-		micActive:  s.MicActive,
-		micErr:     s.MicError != "",
+		mode:        s.KBMMode,
+		captured:    s.KBMActive,
+		connected:   s.Status == bridge.Connected,
+		hotkeys:     s.Hotkeys,
+		unavailable: s.HotkeyUnavailable,
+		volPct:      int(math.Round(100 * s.Volume)),
+		latency:     latencyText(s.NetworkRTT),
+		muted:       s.Muted,
+		micEnabled:  s.MicEnabled,
+		micActive:   s.MicActive,
+		micErr:      s.MicError != "",
 	}
 }
 
@@ -70,6 +80,7 @@ type hudWindow struct {
 	width   int32
 	height  int32
 	visible bool
+	timer   bool
 	canvas  canvas
 	last    hudSnapshot
 }
@@ -115,19 +126,63 @@ func (h *hudWindow) destroy() {
 	h.visible = false
 }
 
+func hudHints(s bridge.State) (string, string) {
+	volume := "音量+ " + compactKey(s, kbm.ControlVolUp) + "  ·  音量− " + compactKey(s, kbm.ControlVolDown)
+	voice := "静音 " + compactKey(s, kbm.ControlMute) + "  ·  开关麦 " + compactKey(s, kbm.ControlMic)
+	exit := "紧急退出 Ctrl+Shift+Esc"
+	// The default bindings fit on one line. Split longer bindings and
+	// put emergency release alongside the shorter pair.
+	if utf8.RuneCountInString(volume+voice) > 65 {
+		if len(volume) > len(voice) {
+			return volume, voice + "  ·  " + exit
+		}
+		return volume + "  ·  " + exit, voice
+	}
+	return volume + "  ·  " + voice + "  ·  " + exit, ""
+}
+
+func hudSize(s bridge.State) (int32, int32) {
+	width, height := int32(hudNativeWidth), int32(hudNativeHeight)
+	if s.KBMActive && s.KBMMode == config.KBMModeGamepad {
+		width, height = hudGamepadWidth, hudGamepadHeight
+	}
+	hints, extra := hudHints(s)
+	if extra != "" {
+		height += 22
+		if n := max(utf8.RuneCountInString(hints), utf8.RuneCountInString(extra)); n > 80 {
+			width += int32(n-80) * 8
+		}
+	}
+	if n := utf8.RuneCountInString(compactKey(s, kbm.ControlToggle)); n > 10 {
+		width += int32(n-10) * 9
+	}
+	return width, height
+}
+
 func (h *hudWindow) sync(s bridge.State, closing bool) {
 	if h.hwnd == 0 {
 		return
 	}
-	shouldShow := !closing && s.KBMActive && s.KBMHUD
-	if !shouldShow {
+	remaining := time.Until(s.LastAudioShortcut.Add(hudVoiceDuration))
+	if closing || !s.KBMHUD || !s.KBMActive && remaining <= 0 {
 		h.hide()
 		return
 	}
-	wLog, hLog := int32(hudNativeWidth), int32(hudNativeHeight)
-	if s.KBMMode == config.KBMModeGamepad {
-		wLog, hLog = hudGamepadWidth, hudGamepadHeight
+	if !s.KBMActive {
+		// A global shortcut gives brief feedback without taking focus.
+		// Subsequent state changes (e.g. microphone startup) must not
+		// extend the timeout past the last key press.
+		id, _, _ := setTimer.Call(h.hwnd, hudVoiceTimer, uintptr(remaining.Milliseconds()+1), 0)
+		h.timer = id != 0
+		if !h.timer {
+			h.hide()
+			return
+		}
+	} else if h.timer {
+		killTimer.Call(h.hwnd, hudVoiceTimer)
+		h.timer = false
 	}
+	wLog, hLog := hudSize(s)
 	snap := snapshotHUD(s)
 	sizeChanged := !h.visible || h.width != wLog || h.height != hLog
 	contentChanged := sizeChanged || h.last != snap
@@ -142,6 +197,10 @@ func (h *hudWindow) sync(s bridge.State, closing bool) {
 }
 
 func (h *hudWindow) hide() {
+	if h.timer {
+		killTimer.Call(h.hwnd, hudVoiceTimer)
+		h.timer = false
+	}
 	if !h.visible || h.hwnd == 0 {
 		return
 	}
@@ -221,9 +280,12 @@ func (h *hudWindow) draw(s bridge.State) {
 	}
 	const yahei = "Microsoft YaHei UI"
 	const segoe = "Segoe UI"
-	isGamepad := s.KBMMode == config.KBMModeGamepad
+	isGamepad := s.KBMActive && s.KBMMode == config.KBMModeGamepad
 	modeText := "Xbox 原生键鼠"
-	if isGamepad {
+	toggle := "切回电脑 "
+	if !s.KBMActive {
+		modeText, toggle = "串流语音", "接管键鼠 "
+	} else if isGamepad {
 		modeText = "Xbox 虚拟手柄"
 	}
 
@@ -253,6 +315,8 @@ func (h *hudWindow) draw(s bridge.State) {
 		micBg, micFg, micText = 0x442d2b, warn, "麦异常"
 	case s.MicActive:
 		micBg, micFg, micText = 0x1e3528, accent, "麦开"
+	case s.MicEnabled && s.Status != bridge.Connected:
+		micBg, micFg, micText = 0x3d3624, 0xf5cc78, "麦待连"
 	case s.MicEnabled:
 		micBg, micFg, micText = 0x3d3624, 0xf5cc78, "开麦中"
 	}
@@ -260,7 +324,7 @@ func (h *hudWindow) draw(s bridge.State) {
 
 	// Network RTT and return shortcut
 	c.round(318, 9, 100, 26, 8, 0x252930)
-	c.round(426, 9, 146, 26, 8, 0x1e3528)
+	c.round(426, 9, float64(wLog-442), 26, 8, 0x1e3528)
 
 	// Separator between status row and shortcut hint row.
 	c.round(16, 43, float64(wLog-32), 1, 0, 0x2b3036)
@@ -276,18 +340,17 @@ func (h *hudWindow) draw(s bridge.State) {
 
 	c.text(324, 9, 34, 26, center, secondary, yahei, 12, 400, "延迟")
 	c.text(358, 9, 54, 26, center, primary, segoe, 13, 600, latencyText(s.NetworkRTT))
-	shortcut := s.KBMHotkey
-	if len(shortcut) <= 12 {
-		shortcut = "切回电脑 " + shortcut
-	}
-	c.text(432, 9, 134, 26, center, accent, yahei, 12, 600, shortcut)
+	c.text(432, 9, wLog-454, 26, center, accent, yahei, 12, 600, toggle+compactKey(s, kbm.ControlToggle))
 
-	// Row 2: In-capture audio/mic & emergency shortcuts.
-	c.text(16, 47, wLog-32, 20, center, secondary, yahei, 11, 400, "Ctrl+Alt+↑/↓ 调音量 · Ctrl+Alt+M 静音 · Ctrl+Alt+V 开关麦 · 笔记本音量键直通 · Ctrl+Shift+Esc 紧急退出")
+	hints, extra := hudHints(s)
+	c.text(16, 47, wLog-32, 20, center, secondary, yahei, 11, 400, hints)
+	if extra != "" {
+		c.text(16, 69, wLog-32, 20, center, secondary, yahei, 11, 400, extra)
+	}
 
 	// Row 3 (gamepad mode only): quick keymap reminder.
 	if isGamepad {
-		c.text(16, 69, wLog-32, 20, center, 0x828891, yahei, 11, 400, "WASD 移动 · 鼠标 视角 · 左右键 扳机 · Space A · C B · R X · Esc Menu · 方向键 十字键")
+		c.text(16, hLog-25, wLog-32, 20, center, 0x828891, yahei, 11, 400, "WASD 移动 · 鼠标 视角 · 左右键 扳机 · Space A · C B · R X · Esc Menu · 方向键 十字键")
 	}
 }
 
@@ -306,6 +369,11 @@ func (h *hudWindow) paint(s bridge.State) {
 
 func hudProc(hwnd, id, wp, lp uintptr) uintptr {
 	switch id {
+	case wmTimer:
+		if h := activeHUD; h != nil && hwnd == h.hwnd && h.timer && wp == hudVoiceTimer && active != nil {
+			h.sync(active.ctrl.State(), active.closing)
+			return 0
+		}
 	case 0x0021: // WM_MOUSEACTIVATE -> MA_NOACTIVATE
 		return 3
 	case 0x0084: // WM_NCHITTEST -> HTTRANSPARENT

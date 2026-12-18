@@ -71,7 +71,7 @@ func (c *Capture) raw(handle uintptr) {
 	case 1:
 		// RegisterHotKey cannot distinguish left/right modifier taps. Only the
 		// explicit RightCtrl setting uses raw keyboard input, never a dormant hook.
-		if c.hotkey.VK != RightCtrl || c.keyboard != 0 || c.isActive() || n < unsafe.Sizeof(packet.Header)+unsafe.Sizeof(rawKeyboard{}) {
+		if c.hotkeys[ControlToggle].VK != RightCtrl || c.keyboard != 0 || c.isActive() || n < unsafe.Sizeof(packet.Header)+unsafe.Sizeof(rawKeyboard{}) {
 			return
 		}
 		key := (*rawKeyboard)(unsafe.Pointer(&packet.Mouse))

@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -14,6 +15,8 @@ import (
 	"golang.org/x/sys/windows"
 
 	"xboxpipe/internal/bridge"
+	"xboxpipe/internal/config"
+	"xboxpipe/internal/kbm"
 	"xboxpipe/internal/xal"
 )
 
@@ -52,23 +55,25 @@ func TestFlyoutActions(t *testing.T) {
 		want action
 	}{
 		{100, 36, header}, {36, 36, guideButton}, {290, 25, reconnect}, {332, 36, quit}, {35, 107, mute}, {178, 108, slider}, {315, 160, microphone},
-		{315, 228, keyboardMouse}, {110, 239, keyboardMouse}, {250, 219, recordHotkey},
+		{315, 228, keyboardMouse}, {110, 239, keyboardMouse}, {250, 219, keyboardMouse},
 		{40, 287, devices}, {190, 287, devices}, {230, 287, devices}, {250, 287, devices},
 		{320, 287, more}, {250, 262, nothing}, {190, 307, nothing},
 	} {
-		if got := flyoutHit(tc.x, tc.y, connected); got != tc.want {
+		if got := (&window{}).flyoutHit(tc.x, tc.y, connected); got != tc.want {
 			t.Fatal(tc, got)
 		}
 	}
-	if iconFor(bridge.State{Status: bridge.Connected, KBMActive: true, MicActive: true}) != live+inputOffset {
+	connected.KBMActive, connected.MicActive = true, true
+	if iconFor(connected) != live+inputOffset {
 		t.Fatal("missing indicator")
 	}
 }
 
 func exampleConsole() bridge.State {
 	enabled := true
+	keys, _ := kbm.LoadHotkeys(config.Settings{})
 	return bridge.State{
-		Console: "客厅 Xbox", ConsoleID: "test", Volume: .35, KBMHotkey: "Ctrl+Alt+X", OutputName: "Speakers (USB Audio)",
+		Console: "客厅 Xbox", ConsoleID: "test", Volume: .35, Hotkeys: keys, MouseSensitivity: 1, XboxKeyMap: "auto", KBMHUD: true, OutputName: "Speakers (USB Audio)",
 		Status: bridge.Connected, StatusChecked: time.Date(2025, 1, 1, 12, 34, 56, 0, time.UTC),
 		ConsoleStatus: xal.ConsoleStatus{Power: "On", Free: 257 * gib / 2, Total: 512 * gib, Remote: &enabled, Streaming: &enabled, Playback: "Stopped"},
 		NetworkRTT:    3200 * time.Microsecond, AudioPackets: 5000,
@@ -95,7 +100,7 @@ func TestFlyoutPower(t *testing.T) {
 	} {
 		s.Status = tc.status
 		for x, want := range map[int]action{12: tc.guide, 36: tc.guide, 60: tc.guide, 62: header, 150: header, 284: tc.retry, 306: header, 332: quit} {
-			if got := flyoutHit(x, 36, s); got != want {
+			if got := (&window{}).flyoutHit(x, 36, s); got != want {
 				t.Fatalf("%s x=%d: got %v, want %v", tc.status, x, got, want)
 			}
 		}
@@ -106,16 +111,29 @@ func TestFlyoutPower(t *testing.T) {
 			light := guideLight{status: guideState(s), reducedMotion: true}
 			level, _ := light.intensity(time.Now())
 			frame := guideFrame{level: level, fault: light.status == bridge.Error}
-			c.draw(s, nothing, false, recorder{}, frame, false)
+			c.draw(s, &window{}, frame)
 			flush.Call()
 			if prefix := os.Getenv("XBOX_TEST_POWER_PREVIEW"); prefix != "" && dpi == 192 {
 				if s.Status == bridge.Connected {
 					preview(t, &c, prefix+"-on.png")
-					c.draw(s, nothing, false, recorder{}, frame, true)
+					sample := s
+					sample.MicActive, sample.MicEnabled = true, true
+					for name, w := range map[string]*window{"voice": {}, "keys": {shortcuts: true}} {
+						c.draw(sample, w, frame)
+						flush.Call()
+						preview(t, &c, prefix+"-"+name+".png")
+					}
+					sample.KBMActive = true
+					h := hudWindow{dpi: dpi, width: hudNativeWidth, height: hudNativeHeight}
+					h.draw(sample)
+					flush.Call()
+					preview(t, &h.canvas, prefix+"-hud.png")
+					h.canvas.close()
+					c.draw(s, &window{details: true}, frame)
 					flush.Call()
 					preview(t, &c, prefix+"-details.png")
 					frame.progress = .68
-					c.draw(s, guideButton, false, recorder{}, frame, false)
+					c.draw(s, &window{hover: guideButton}, frame)
 					flush.Call()
 					preview(t, &c, prefix+"-hold.png")
 				} else if s.Status == bridge.Paused {
@@ -131,7 +149,7 @@ func TestFlyoutPower(t *testing.T) {
 	s.ConsoleID = ""
 	for _, status := range []bridge.Status{bridge.Connected, bridge.Paused, bridge.Disconnected} {
 		s.Status = status
-		if a := flyoutHit(36, 36, s); a == wakeConsole || a == sleepConsole {
+		if a := (&window{}).flyoutHit(36, 36, s); a == wakeConsole || a == sleepConsole {
 			t.Fatalf("power enabled without console ID for %s", status)
 		}
 	}
@@ -171,10 +189,55 @@ func TestFlyoutRecord(t *testing.T) {
 	if w.details || !w.visible || b.MicEnabled() || b.Volume() != 1 {
 		t.Fatal("details page should block hidden controls and return on Escape")
 	}
+	click := func(x, y uintptr) {
+		send(wmLeftDown, 0, x|y<<16)
+		send(wmLeftUp, 0, x|y<<16)
+	}
+	// Clicks on the label, middle and switch should all toggle capture.
+	for _, x := range []uintptr{150, 250, 315} {
+		click(x, 219)
+		if w.shortcuts || w.record.active || !w.visible || b.MicEnabled() || b.State().KBMError == "" {
+			t.Fatal("expected a direct capture attempt while disconnected", b.State())
+		}
+	}
+	w.selectOption(uintptr(editShortcuts))
+	if !w.shortcuts || !w.visible || b.KBMEnabled() {
+		t.Fatal("settings menu did not open the shortcut editor")
+	}
+	for i, spec := range []string{"F5", "F6", "F7", "F9"} {
+		a := kbm.ControlVolUp + kbm.ControlAction(i)
+		click(160, uintptr(shortcutTop(a)+16))
+		if !w.record.active || w.record.target != a {
+			t.Fatal("wrong audio recorder", w.record)
+		}
+		h, _ := kbm.ParseHotkey(spec)
+		send(wmKey, uintptr(h.VK), 0)
+		if w.record.active || b.State().Hotkeys[a] != h {
+			t.Fatal("audio shortcut wasn't saved", b.State())
+		}
+	}
+	click(160, uintptr(shortcutTop(kbm.ControlVolUp)+16))
+	send(wmKey, 120, 0) // F9 already controls the mic
+	if !w.record.active || w.record.problem == "" || b.MicEnabled() {
+		t.Fatal("recording a duplicate key triggered the microphone")
+	}
+	send(wmKey, 27, 0)
+	if w.record.active || !w.shortcuts || shortcutText(b.State(), kbm.ControlVolUp) != "F5" {
+		t.Fatal("cancelling replaced the previous shortcut")
+	}
+	send(wmKey, 27, 0)
+	if !w.visible || w.shortcuts {
+		t.Fatal("Esc should return to the main panel")
+	}
+	w.act(editShortcuts)
+	send(wmWheel, 120<<16, 0)
+	send(wmKey, 'V', 0)
+	if b.MicEnabled() || b.Volume() != 1 {
+		t.Fatal("hidden audio controls still active")
+	}
 	start := func() {
-		send(wmLeftDown, 0, 250|219<<16)
-		send(wmLeftUp, 0, 250|219<<16)
-		if !w.record.active {
+		click(160, uintptr(shortcutTop(kbm.ControlToggle)+16))
+		if !w.record.active || w.record.target != kbm.ControlToggle {
 			t.Fatal("not recording")
 		}
 	}
@@ -203,8 +266,16 @@ func TestFlyoutRecord(t *testing.T) {
 	send(wmKey, 119, 0)
 	reload := bridge.New(bridge.Options{})
 	defer reload.Stop()
-	if w.record.active || reload.KBMHotkey() != "F8" {
+	if w.record.active || reload.KBMHotkey() != "F8" || reload.State().Hotkeys != b.State().Hotkeys {
 		t.Fatal(reload.State())
+	}
+	hints, _ := hudHints(reload.State())
+	if !strings.Contains(hints, "F5") || !strings.Contains(hints, "F9") || strings.Contains(hints, "Ctrl+Alt+V") {
+		t.Fatal("HUD ignored the saved bindings", hints)
+	}
+	click(160, footerY+18)
+	if w.shortcuts {
+		t.Fatal("back button did not return home")
 	}
 	send(wmLeftDown, 0, 315|230<<16)
 	send(wmLeftUp, 0, 36|36<<16)
@@ -216,8 +287,12 @@ func TestFlyoutRecord(t *testing.T) {
 		t.Fatal("early capture")
 	}
 	send(wmLeftUp, 0, 315|230<<16)
-	if w.visible || w.guide.timer || b.KBMEnabled() || b.State().KBMError == "" {
+	if !w.visible || b.KBMEnabled() || b.State().KBMError == "" {
 		t.Fatal(b.State())
+	}
+	w.hide()
+	if w.guide.timer {
+		t.Fatal("guide timer still running after hide")
 	}
 }
 
@@ -303,9 +378,27 @@ func TestShellIcon(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	// Both controls share the Xbox icon, including when Explorer puts it
+	// in the overflow area (S_FALSE).
+	registered := func(id uint32) bool {
+		key := identifier{Window: w.hwnd, ID: id}
+		key.Size = uint32(unsafe.Sizeof(key))
+		var bounds rect
+		hr, _, _ := iconRect.Call(uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&bounds)))
+		return int32(hr) >= 0
+	}
+	if !registered(1) || registered(2) {
+		t.Fatal("expected only the Xbox tray icon")
+	}
+	if !strings.Contains(w.lastTip, "麦克风") || !strings.Contains(w.lastTip, "键鼠") {
+		t.Fatal("missing combined tray status", w.lastTip)
+	}
 	b.SetMuted(true)
 	if err := w.refresh(nimModify); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(w.lastTip, "已静音") {
+		t.Fatal("missing mute status", w.lastTip)
 	}
 	w.position()
 	t.Log("anchor", w.anchor(), "dpi", w.dpi)
@@ -357,7 +450,7 @@ func TestFlyoutWindow(t *testing.T) {
 		if b.Volume() != 1 || w.drag {
 			t.Error("slider release", b.Volume(), w.drag)
 		}
-		if flyoutHit(120, 30, b.State()) != header {
+		if w.flyoutHit(120, 30, b.State()) != header {
 			t.Fatal("header hit target")
 		}
 		// Left-button-down on the tray icon must not steal focus from Explorer
@@ -395,7 +488,8 @@ func TestFlyoutWindow(t *testing.T) {
 			}
 			s.KBMActive = pass == 2
 			s.KBMEnabled = s.KBMActive
-			w.canvas.draw(s, nothing, false, recorder{active: pass == 0}, guideFrame{level: 1}, false)
+			w.canvas.draw(s, &window{shortcuts: true, record: recorder{active: pass == 0, target: kbm.ControlToggle}}, guideFrame{level: 1})
+			w.canvas.draw(s, &window{}, guideFrame{level: 1})
 			flush.Call()
 			if path := os.Getenv("XBOX_TEST_PREVIEW"); path != "" && dpi == 144 && pass == 1 {
 				preview(t, &w.canvas, path)
@@ -470,12 +564,24 @@ func TestHUDWindow(t *testing.T) {
 	beforeFG, _, _ := fg.Call()
 
 	s := b.State()
+	s.LastAudioShortcut = time.Now()
+	w.hud.sync(s, false)
+	if !w.hud.visible || !w.hud.timer || w.hud.last.captured {
+		t.Fatal("missing temporary HUD for global audio shortcut")
+	}
+	s.LastAudioShortcut = time.Now().Add(-hudVoiceDuration)
+	w.hud.sync(s, false)
+	if w.hud.visible || w.hud.timer {
+		t.Fatal("voice HUD did not expire")
+	}
+	s.LastAudioShortcut = time.Now()
+	w.hud.sync(s, false)
 	s.KBMActive = true
 	s.MicEnabled = true
 	s.MicActive = true
 	s.NetworkRTT = 3200 * time.Microsecond
 	w.hud.sync(s, false)
-	if !w.hud.visible || w.hud.width != hudNativeWidth {
+	if !w.hud.visible || w.hud.width != hudNativeWidth || w.hud.height != hudNativeHeight || w.hud.timer || !w.hud.last.captured {
 		t.Fatalf("expected native HUD visible, got visible=%v width=%d", w.hud.visible, w.hud.width)
 	}
 	w.hud.dpi = 144
@@ -507,6 +613,13 @@ func TestHUDWindow(t *testing.T) {
 	w.hud.sync(s, false)
 	if !w.hud.visible || w.hud.height != hudGamepadHeight {
 		t.Fatalf("expected gamepad HUD visible, got visible=%v height=%d", w.hud.visible, w.hud.height)
+	}
+	s.Hotkeys[kbm.ControlMic], _ = kbm.ParseHotkey("Ctrl+Alt+Shift+Backspace")
+	s.Hotkeys[kbm.ControlToggle], _ = kbm.ParseHotkey("Ctrl+Shift+PageDown")
+	w.hud.sync(s, false)
+	line, extra := hudHints(s)
+	if w.hud.height <= hudGamepadHeight || w.hud.width <= hudGamepadWidth || w.hud.last.hotkeys != s.Hotkeys || !strings.Contains(line+extra, "Ctrl+Alt+Shift+Backspace") {
+		t.Fatal("long custom shortcuts missing from HUD", w.hud.last)
 	}
 
 	// Disable HUD preference and verify it hides immediately.

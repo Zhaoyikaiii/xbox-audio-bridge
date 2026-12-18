@@ -48,7 +48,7 @@ func Parse(args []string, tray bool) (Options, error) {
 		fs.StringVar(&o.Hotkey, "hotkey", "", "save global keyboard/mouse toggle (default Ctrl+Alt+X)")
 		fs.StringVar(&o.KBMMode, "kbm-mode", "", "save keyboard/mouse mode: native (default) or gamepad")
 		fs.StringVar(&o.XboxKeyMap, "xbox-keymap", "", "auto, windows, swap, ctrl or WindowsKey=XboxKey pairs")
-		fs.BoolVar(&o.KBMHUD, "kbm-hud", true, "save floating shortcut overlay while keyboard/mouse is active")
+		fs.BoolVar(&o.KBMHUD, "kbm-hud", true, "show the tray HUD during capture and after global audio shortcuts")
 		fs.Float64Var(&o.MouseSensitivity, "mouse-sens", 0, "save mouse sensitivity (0.2-3.0, default 1.0)")
 	}
 	fs.IntVar(&o.Buffer, "buffer-ms", 30, "PCM queue cap in milliseconds (10-250)")
@@ -121,7 +121,10 @@ const (
 
 type State struct {
 	KBMEnabled, KBMActive, KBMHUD               bool
-	KBMHotkey, KBMMode, KBMError                string
+	Hotkeys                                     kbm.Hotkeys
+	HotkeyUnavailable                           [kbm.ControlCount]bool
+	LastAudioShortcut                           time.Time
+	KBMMode, KBMError                           string
 	XboxKeyMap                                  string
 	CtrlCapsSwapped                             bool
 	MouseSensitivity                            float64
@@ -131,7 +134,7 @@ type State struct {
 	ConsoleID                                   string
 	ConsoleStatus                               xal.ConsoleStatus
 	StatusChecked                               time.Time
-	StatusUnavailable                           bool
+	StatusUnavailable, ConfirmingPower          bool
 	MicActive, MicEnabled, Muted                bool
 	Volume                                      float64
 	NetworkRTT                                  time.Duration
@@ -141,6 +144,8 @@ type State struct {
 type Controller struct {
 	input                         inputControl
 	onKBMStart                    func()
+	refreshMu                     sync.Mutex
+	sleepRequest                  chan string
 	opts                          Options
 	levels                        audio.Levels
 	ctx                           context.Context

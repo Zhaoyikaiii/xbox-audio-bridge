@@ -4,14 +4,18 @@ Play Xbox game audio on your PC or Mac over your local network using Xbox Remote
 
 ## Windows screenshots
 
-Tap the lit Xbox button to switch between the tray controls and console details.
+Click the Xbox tray icon to adjust volume and toggle **串流麦克风** (microphone) and **串流键鼠** (keyboard and mouse). Click anywhere on either row to switch it on or off. Right-click the same icon for shortcuts, input mode, sensitivity, key mapping and HUD settings.
 
 <p align="center">
-  <img src="docs/flyout.png" width="368" alt="Windows tray panel with volume, microphone, keyboard and mouse controls, and audio output selection">
+  <img src="docs/flyout.png" width="368" alt="Main panel with volume, microphone and keyboard/mouse switches and audio output selection">
+  <img src="docs/shortcuts.png" width="368" alt="Shortcut editor for keyboard and mouse capture, volume, mute and microphone">
+</p>
+
+<p align="center">
   <img src="docs/console-status.png" width="368" alt="Console details showing storage usage, remote features, media playback and audio packet loss">
 </p>
 
-The HUD shows audio settings, round-trip latency and shortcuts while you control the Xbox with your keyboard and mouse. The screenshots use sample data.
+The HUD shows your current bindings, audio settings and round-trip latency. The screenshots use sample data.
 
 <p align="center">
   <img src="docs/hud.png" width="588" alt="Keyboard and mouse HUD showing volume, microphone status, latency and the shortcut to return control to Windows">
@@ -46,15 +50,31 @@ To switch from `xbox-audio-bridge`, run the installer above. xboxpipe can read y
 - On Windows, open `xboxpipe-tray.exe` after signing in. Press `Ctrl+Alt+X` to toggle keyboard and mouse control and `Ctrl+Shift+Esc` to release it immediately.
 - Run `update` to install the latest release or `update --check` to check for it. Restart the Windows tray app after an update.
 
+### Windows tray shortcuts
+
+Audio shortcuts work while Windows controls the keyboard and mouse and while the Xbox has control. They adjust xboxpipe's audio. The laptop volume keys still control Windows.
+
+| Action | Default | Row in **快捷键设置** |
+| --- | --- | --- |
+| Capture or release keyboard and mouse | `Ctrl+Alt+X` | **切换键鼠** |
+| Volume up | `Ctrl+Alt+↑` | **增大音量** |
+| Volume down | `Ctrl+Alt+↓` | **减小音量** |
+| Mute or unmute playback | `Ctrl+Alt+M` | **静音** |
+| Toggle microphone | `Ctrl+Alt+V` | **开关麦克风** |
+
+Right-click the Xbox tray icon or click the bottom-right menu button, then choose **快捷键设置…**. Click an action in the shortcut editor and press a new combination. Press Esc to cancel. If a shortcut is already in use, choose another. The emergency release stays on `Ctrl+Shift+Esc`. A single right Ctrl tap is available only for capture.
+
+The HUD stays visible during capture and appears for two seconds after a global audio shortcut. Uncheck **显示快捷键浮窗 (HUD)** in the tray menu to turn it off. The shortcuts continue to work.
+
 ### Saved settings
 
 xboxpipe remembers volume, mute and microphone state across restarts. If you leave the microphone on, it will turn on again when the next session connects. Use `--mic=false` to start with it off and save that choice. An explicit `--volume` overrides the saved volume, including `--volume=0`.
 
-The Windows tray and CLI share `%APPDATA%\xbox-audio-bridge\settings.json`. Your toggle shortcut, mouse sensitivity, keyboard mode, HUD and Xbox key mapping are saved there too. Keyboard and mouse capture always starts off.
+The Windows tray and CLI share `%APPDATA%\xbox-audio-bridge\settings.json`. All five shortcuts, mouse sensitivity, keyboard mode, HUD and Xbox key mapping are saved there too. Keyboard and mouse capture always starts off.
 
 ### Xbox key mapping on Windows
 
-Right-click the tray icon and choose **Xbox 按键映射**. The mapping applies to Xbox input in both native and virtual gamepad modes. Windows shortcuts, including the capture toggle and emergency release, keep using your Windows layout.
+Right-click the Xbox tray icon and choose **Xbox 按键映射**. The mapping applies to Xbox input in both native and virtual gamepad modes. Windows shortcuts, including the capture toggle and emergency release, keep using your Windows layout.
 
 While capture is active, **延迟** on the HUD shows the latest network round-trip time to the Xbox in milliseconds. The HUD checks once a second and shows `-- ms` while waiting for a sample. This measures the Remote Play connection only. Game server latency and audio buffering are separate.
 
@@ -77,15 +97,23 @@ Tap the lit Xbox button for power state, storage usage, remote management, strea
 
 On the Xbox, enable Remote features and choose **Settings → General → Power options → Sleep**. Set active hours to cover the times you want to wake it remotely. Energy-saving shutdown prevents remote wake.
 
-Save your game first. Choose **让 Xbox 睡眠** from the tray menu or hold the lit Xbox button for **1.5 seconds**. A green ring fills during the hold. Release early, move outside the button, or press Esc to cancel. Selecting the menu item or completing the hold sends the request immediately without a confirmation dialog. The tray disconnects the stream and sends the normal Xbox power-off command. The console's power settings determine whether it sleeps. Automatic reconnect stays paused, even if the command cannot be confirmed.
+Save your game first. Choose **让 Xbox 睡眠** from the tray menu or hold the lit Xbox button for **1.5 seconds**. A green ring fills during the hold. Release early, move outside the button, or press Esc to cancel. Selecting the menu item or completing the hold sends the request immediately without a confirmation dialog. The tray sends one power-off command while the stream is still connected. The console's power settings determine whether it sleeps. Audio and any active microphone can continue during verification.
 
-Tap the gray Xbox button on the paused panel or choose **唤醒并连接 Xbox** from the tray menu to resume. Keyboard and mouse capture still requires your toggle shortcut. Quitting the tray alone leaves console power unchanged.
+The tray checks the operation and the selected console's power state. If the remote service returns HTTP 500, the tray checks whether the request took effect without repeating it. If the console remains on, the Windows tray can use the Xbox power menu over the active stream.
+
+The menu fallback works with the Simplified Chinese light Xbox power menu at 1280×720. It requires the Windows Media Foundation H.264 decoder and an idle virtual controller. The tray briefly decodes the video in memory, opens the power menu and checks the highlighted choice after each move. Only a stable match for **关闭主机** triggers confirmation. An unfamiliar layout or stale video stops the sequence. The app saves no screenshots or video. If the menu stays open, press B on your controller to dismiss it.
+
+Xbox power reporting can lag behind a disconnect. The tray shows **正在确认主机是否休眠…** and can check for up to two minutes after the menu action or a console disconnect. Automatic reconnect stays paused if the console sleeps or the stream ends. A failed request leaves a working stream connected.
+
+Tap the gray Xbox button on the paused panel or choose **唤醒并连接 Xbox** from the tray menu to resume. To take control again, click **串流键鼠** or use your capture shortcut. Quitting the tray alone leaves console power unchanged.
 
 ## Connection diagnostics
 
-On Windows, right-click the tray icon and choose **打开诊断日志** to open `%LOCALAPPDATA%\xboxpipe\logs\tray.log`. The tray records connection events, keepalive timings, HTTP status codes and reconnect attempts. It keeps the current log and one backup (`tray.log.1`), up to 1 MiB each. The logs stay local and exclude credentials, session URLs and response bodies.
+On Windows, right-click the tray icon and choose **打开诊断日志** to open `%LOCALAPPDATA%\xboxpipe\logs\tray.log`. The tray records connection events, keepalive timings, HTTP status codes and reconnect attempts. Power failures identify the step (authorization, submission, operation result or state check) and whether the console still reports being on. The tray keeps the current log and one backup (`tray.log.1`), up to 1 MiB each. The logs stay local and exclude credentials, session URLs and response bodies.
 
-After two consecutive keepalive failures, a final HTTP 400, 401 or 403 triggers one fresh connection attempt. A successful keepalive restores that retry. Rejected credential refreshes and explicit session ends still stop automatic reconnect. Use `--reconnect=false` to disable automatic reconnect.
+If a keepalive returns HTTP 400 while audio decoding continues, xboxpipe keeps playing and checks again in 30 seconds. The log records `audio_progress=true` and the decoded packet count. A stalled audio stream or failed WebRTC connection still triggers recovery.
+
+For other keepalive failures, two consecutive failures ending in HTTP 400, 401 or 403 allow one fresh connection attempt. A successful keepalive restores that retry. Rejected credential refreshes and explicit session ends still stop automatic reconnect. Use `--reconnect=false` to disable automatic reconnect.
 
 ## Build
 

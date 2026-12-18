@@ -1,8 +1,10 @@
 package bridge
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"golang.org/x/sys/windows/registry"
 
@@ -41,14 +43,29 @@ func (b *Controller) openInput() {
 	})
 	if err == nil {
 		i.device = d
-		h, _ := kbm.ParseHotkey(b.KBMHotkey())
-		err = d.SetHotkey(h)
-		if err == nil && (b.opts.Hotkey != "" || b.opts.KBMMode != "" || b.opts.KBMHUDSet || b.opts.MouseSensitivity != 0 || b.opts.XboxKeyMap != "") {
-			state := b.State()
-			err = config.UpdateSettings(func(s *config.Settings) {
-				s.ToggleHotkey, s.KBMMode, s.HideKBMHUD = h.String(), state.KBMMode, !state.KBMHUD
+		go func() {
+			for act := range d.Controls() {
+				if b.ctx.Err() != nil {
+					return
+				}
+				b.mu.Lock()
+				if b.state.KBMHUD && !b.state.KBMActive {
+					b.state.LastAudioShortcut = time.Now()
+				}
+				b.mu.Unlock()
+				b.handleControl(act)
+			}
+		}()
+		if !i.recording {
+			err = b.restoreHotkeys()
+		}
+		state := b.State()
+		save := b.opts.Hotkey != "" || b.opts.KBMMode != "" || b.opts.KBMHUDSet || b.opts.MouseSensitivity != 0 || b.opts.XboxKeyMap != ""
+		if save && !state.HotkeyUnavailable[kbm.ControlToggle] {
+			err = errors.Join(err, config.UpdateSettings(func(s *config.Settings) {
+				s.ToggleHotkey, s.KBMMode, s.HideKBMHUD = state.Hotkeys[kbm.ControlToggle].String(), state.KBMMode, !state.KBMHUD
 				s.MouseSensitivity, s.XboxKeyMap = state.MouseSensitivity, state.XboxKeyMap
-			})
+			}))
 		}
 	}
 	if err != nil {

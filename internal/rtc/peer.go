@@ -31,6 +31,7 @@ type Peer struct {
 	Connected  chan struct{}
 	InputLost  chan struct{}
 	channels   channels
+	menuVideo  atomic.Pointer[menuFeed]
 }
 
 type Counters struct {

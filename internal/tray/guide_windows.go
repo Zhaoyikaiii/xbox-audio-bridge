@@ -80,7 +80,7 @@ func (w *window) advanceGuide(now time.Time, released bool) {
 }
 
 func guideState(s bridge.State) bridge.Status {
-	if s.Status == bridge.Error || s.Status == bridge.PowerFailed || s.LastError != "" {
+	if s.Status == bridge.Error || s.Status == bridge.PowerFailed || (s.Status != bridge.Connected && s.LastError != "") {
 		return bridge.Error
 	}
 	if s.Status == bridge.Connected {

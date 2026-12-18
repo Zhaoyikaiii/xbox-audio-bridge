@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"xboxpipe/internal/config"
 )
 
 // Values match the Win32 MOD_* and VK_* constants.
@@ -26,6 +28,60 @@ const (
 )
 
 type Hotkey struct{ Modifiers, VK uint32 }
+
+// Hotkeys is a value snapshot shared by the recorder, input thread and HUD.
+type Hotkeys [ControlCount]Hotkey
+
+func (a ControlAction) Repeats() bool { return a == ControlVolUp || a == ControlVolDown }
+
+func (a ControlAction) Label() string {
+	return [...]string{"", "切换键鼠", "增大音量", "减小音量", "静音", "开关麦克风"}[a]
+}
+
+func (keys Hotkeys) Check(a ControlAction, h Hotkey) error {
+	if a <= ControlNone || a >= ControlCount || h.VK == 0 {
+		return errors.New("快捷键无效")
+	}
+	if h.VK == RightCtrl && a != ControlToggle {
+		return errors.New("单按右 Ctrl 仅支持切换键鼠")
+	}
+	for other := ControlToggle; other < ControlCount; other++ {
+		if other != a && keys[other] == h {
+			return fmt.Errorf("%s 已用于%s", h, other.Label())
+		}
+	}
+	return nil
+}
+
+// Older settings have only ToggleHotkey. Preserve it even if it occupies
+// one of the new default audio shortcuts.
+func LoadHotkeys(s config.Settings) (Hotkeys, error) {
+	var keys Hotkeys
+	var problems error
+	defaults := [ControlCount]string{ControlToggle: config.DefaultHotkey, ControlVolUp: "Ctrl+Alt+Up",
+		ControlVolDown: "Ctrl+Alt+Down", ControlMute: "Ctrl+Alt+M", ControlMic: "Ctrl+Alt+V"}
+	saved := [ControlCount]string{ControlToggle: s.ToggleHotkey, ControlVolUp: s.VolumeUpHotkey,
+		ControlVolDown: s.VolumeDownHotkey, ControlMute: s.MuteHotkey, ControlMic: s.MicHotkey}
+	for a := ControlToggle; a < ControlCount; a++ {
+		spec := saved[a]
+		if spec == "" {
+			spec = defaults[a]
+		}
+		h, err := ParseHotkey(spec)
+		if err == nil {
+			err = keys.Check(a, h)
+		}
+		if err != nil {
+			problems = errors.Join(problems, fmt.Errorf("%s：%w", a.Label(), err))
+			if a != ControlToggle {
+				continue
+			}
+			h, _ = ParseHotkey(config.DefaultHotkey)
+		}
+		keys[a] = h
+	}
+	return keys, problems
+}
 
 var modifiers = []struct {
 	name string

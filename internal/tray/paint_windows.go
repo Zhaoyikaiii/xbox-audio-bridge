@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"xboxpipe/internal/bridge"
+	"xboxpipe/internal/kbm"
 )
 
 const (
@@ -186,6 +187,9 @@ func headerLine(s bridge.State, hover action, details bool, progress float64) (s
 	case more:
 		return "更多选项", primary
 	}
+	if s.ConfirmingPower {
+		return "正在确认主机是否休眠…", secondary
+	}
 	if s.LastError != "" {
 		return s.LastError, warn
 	}
@@ -211,7 +215,9 @@ func headerLine(s bridge.State, hover action, details bool, progress float64) (s
 	return string(s.Status), secondary
 }
 
-func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder, frame guideFrame, details bool) {
+func (c *canvas) draw(s bridge.State, w *window, frame guideFrame) {
+	hover, details := w.hover, w.details && s.Status == bridge.Connected
+	shortcuts := w.shortcuts && !details
 	flush.Call()
 	for i := range c.pixels {
 		c.pixels[i] = base
@@ -224,21 +230,30 @@ func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder, 
 	c.drawGuide(frame)
 	c.functionKey(retryX, guideY, hover == reconnect, accent)
 	c.functionKey(quitX, guideY, hover == quit, warn)
-	c.functionKey(quitX, footerY+18, hover == more, accent)
-	c.round(20, 71, 328, 1, 0, 0x33363b)
-	deviceBG := uint32(0x212428)
-	if hover == devices {
-		deviceBG = 0x303439
+	if !shortcuts {
+		c.functionKey(quitX, footerY+18, hover == more, accent)
 	}
-	c.round(16, footerY, 288, 36, 18, deviceBG)
-	if s.Status == bridge.Connected && details {
-		c.drawDetails(s)
+	c.round(20, 71, 328, 1, 0, 0x33363b)
+	if shortcuts {
+		c.drawShortcuts(s, w)
 	} else {
-		c.drawControls(s, hover, drag, record)
+		deviceBG := uint32(0x212428)
+		if hover == devices {
+			deviceBG = 0x303439
+		}
+		c.round(16, footerY, 288, 36, 18, deviceBG)
+		if details {
+			c.drawDetails(s)
+		} else {
+			c.drawControls(s, w)
+		}
 	}
 	// No further CPU writes to the DIB until the next GdiFlush.
 	c.text(68, 13, 190, 26, left, primary, yahei, 17, 600, name)
 	sub, subColor := headerLine(s, hover, details, frame.progress)
+	if shortcuts && frame.progress == 0 && hover != guideButton && hover != quit && hover != reconnect {
+		sub, subColor = "快捷键设置 · 点击录制", secondary
+	}
 	c.text(68, 39, 193, 19, left, subColor, yahei, 12, 400, sub)
 	retryInk, quitInk := uint32(primary), uint32(primary)
 	if !canRetry(s) {
@@ -251,6 +266,9 @@ func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder, 
 	}
 	c.glyph(retryX-18, guideY-18, 36, 36, retryInk, 15, "\ue72c")
 	c.glyph(quitX-18, guideY-18, 36, 36, quitInk, 13, "\ue8bb")
+	if shortcuts {
+		return
+	}
 	device := s.OutputName
 	if device == "" {
 		device = "输出设备"
@@ -261,7 +279,8 @@ func (c *canvas) draw(s bridge.State, hover action, drag bool, record recorder, 
 	c.glyph(quitX-18, footerY, 36, 36, primary, 15, "\ue700")
 }
 
-func (c *canvas) drawControls(s bridge.State, hover action, drag bool, record recorder) {
+func (c *canvas) drawControls(s bridge.State, w *window) {
+	hover, drag := w.hover, w.drag
 	const yahei = "Microsoft YaHei UI"
 	const segoe = "Segoe UI"
 	bar := uint32(accent)
@@ -288,11 +307,6 @@ func (c *canvas) drawControls(s bridge.State, hover action, drag bool, record re
 	c.dot(thumb, 107, radius, bar)
 	ink := c.switchRow(138, hover == microphone, s.MicEnabled, s.MicActive)
 	keyInk := c.switchRow(201, hover == keyboardMouse, s.KBMEnabled, s.KBMActive)
-	keyBadge, keyText := uint32(0x383c42), uint32(primary)
-	if hover == recordHotkey || record.active {
-		keyBadge, keyText = 0x30513d, accent
-	}
-	c.round(230, 208, 46, 22, 6, keyBadge)
 	speaker := "\ue767"
 	if s.Muted || s.Volume == 0 {
 		speaker = "\ue74f"
@@ -300,7 +314,7 @@ func (c *canvas) drawControls(s bridge.State, hover action, drag bool, record re
 	c.glyph(16, 87, 40, 40, primary, 20, speaker)
 	c.text(291, 87, 56, 40, right, primary, segoe, 17, 600, fmt.Sprintf("%.0f%%", 100*s.Volume))
 	c.glyph(21, 138, 42, 55, ink, 20, "\ue720")
-	c.text(68, 143, 206, 23, left, primary, yahei, 14, 600, "麦克风")
+	c.text(68, 143, 206, 23, left, primary, yahei, 14, 600, "串流麦克风")
 	mic := "已关闭"
 	switch {
 	case s.MicError != "":
@@ -314,25 +328,53 @@ func (c *canvas) drawControls(s bridge.State, hover action, drag bool, record re
 	}
 	c.text(68, 166, 215, 21, left, ink, yahei, 12, 400, mic)
 	c.glyph(21, 201, 42, 55, keyInk, 20, "\ue765")
-	modeLabel := "原生键鼠"
-	if s.KBMMode == "gamepad" {
-		modeLabel = "虚拟手柄"
+	c.text(68, 206, 206, 23, left, primary, yahei, 14, 600, "串流键鼠")
+	input := "已关闭"
+	if s.KBMActive {
+		input = "已开启 · 正在控制 Xbox"
+	} else if s.KBMError != "" {
+		input, keyInk = s.KBMError, warn
 	}
-	keyTitle, edit, detail := "键鼠控制", "改键", modeLabel+" · 快捷键 "+s.KBMHotkey
-	switch {
-	case record.active:
-		keyTitle, edit, detail, keyInk = "录制快捷键", "取消", "请按下新快捷键… (Esc 取消)", accent
-		if record.problem != "" {
-			detail, keyInk = record.problem, warn
+	c.text(68, 229, 215, 21, left, keyInk, yahei, 12, 400, input)
+}
+
+func (c *canvas) drawShortcuts(s bridge.State, w *window) {
+	const yahei = "Microsoft YaHei UI"
+	for a := kbm.ControlToggle; a < kbm.ControlCount; a++ {
+		y := float64(shortcutTop(a))
+		bg := uint32(0x25282d)
+		if w.hover == recordingActions[a] {
+			bg = 0x303439
 		}
-	case s.KBMActive:
-		detail = modeLabel + "接管中 · 按 " + s.KBMHotkey + " 交还"
-	case s.KBMError != "":
-		detail, keyInk = s.KBMError, warn
+		if w.record.active && w.record.target == a {
+			bg = 0x1e3528
+		}
+		c.round(16, y, 336, shortcutHeight, 9, bg)
 	}
-	c.text(68, 206, 156, 23, left, primary, yahei, 14, 600, keyTitle)
-	c.text(230, 208, 46, 22, center, keyText, yahei, 12, 500, edit)
-	c.text(68, 229, 218, 21, left, keyInk, yahei, 12, 400, detail)
+	back := uint32(0x212428)
+	if w.hover == editShortcuts {
+		back = 0x303439
+	}
+	c.round(16, footerY, 336, 36, 18, back)
+	for a := kbm.ControlToggle; a < kbm.ControlCount; a++ {
+		y := int32(shortcutTop(a))
+		key, ink := shortcutText(s, a), uint32(secondary)
+		if s.HotkeyUnavailable[a] || s.Hotkeys[a].VK == 0 {
+			ink = warn
+		}
+		if w.record.active && w.record.target == a {
+			key, ink = "请按下新快捷键…", accent
+		}
+		c.text(30, y, 86, shortcutHeight, left, primary, yahei, 13, 500, a.Label())
+		c.text(116, y, 202, shortcutHeight, right, ink, yahei, 12, 500, key)
+		c.glyph(320, y, 26, shortcutHeight, ink, 12, "\ue70f")
+	}
+	label, ink := "返回首页", uint32(primary)
+	if w.record.active {
+		label, ink = w.record.prompt()
+	}
+	c.glyph(22, footerY, 28, 36, ink, 14, "\ue72b")
+	c.text(56, footerY, 280, 36, left, ink, yahei, 12, 500, label)
 }
 
 func (w *window) paint() {
@@ -354,6 +396,6 @@ func (w *window) paint() {
 		bitBlt.Call(dc, uintptr(r.L), uintptr(r.T), uintptr(r.R-r.L), uintptr(r.B-r.T), c.dc, uintptr(r.L), uintptr(r.T), 0x00cc0020)
 		return
 	}
-	c.draw(s, w.hover, w.drag, w.record, frame, w.details)
+	c.draw(s, w, frame)
 	bitBlt.Call(dc, 0, 0, uintptr(c.width), uintptr(c.height), c.dc, 0, 0, 0x00cc0020)
 }

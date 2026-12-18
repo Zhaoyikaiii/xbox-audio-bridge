@@ -36,6 +36,8 @@ Output and input devices are numbered separately from 1. * marks each Windows de
 Only HTTP signaling uses proxy settings. ICE uses direct UDP.
 Live keys: k keyboard/mouse   v microphone   m mute   +/- volume   s stats   q quit   Ctrl+C stop
 Keyboard/mouse starts OFF (default native mode). Global toggle Ctrl+Alt+X. Emergency release Ctrl+Shift+Esc.
+Global audio defaults are Ctrl+Alt+Up/Down for volume, Ctrl+Alt+M for mute and Ctrl+Alt+V for mic.
+Right-click the Xbox tray icon and choose 快捷键设置 to edit capture and audio shortcuts.
 Volume, mute and microphone settings are remembered. Use --mic=false to turn the microphone off.
 --hotkey, --kbm-mode, --kbm-hud, --xbox-keymap and --mouse-sens (0.2 to 3.0) save your preferences for run and tray.
 Use a command with --help for details.`

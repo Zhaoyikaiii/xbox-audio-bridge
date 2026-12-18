@@ -20,10 +20,12 @@ type ControlAction uint8
 
 const (
 	ControlNone ControlAction = iota
+	ControlToggle
 	ControlVolUp
 	ControlVolDown
 	ControlMute
 	ControlMic
+	ControlCount
 )
 
 type Event struct {

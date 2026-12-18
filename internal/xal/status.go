@@ -48,7 +48,7 @@ func (r *ConsoleReader) get(ctx context.Context, path string, out any) error {
 
 var errConsoleMissing = errors.New("selected console missing from status response")
 
-func (r *ConsoleReader) Read(ctx context.Context, id string) (ConsoleStatus, error) {
+func (r *ConsoleReader) readDevice(ctx context.Context, id string) (ConsoleStatus, error) {
 	if strings.TrimSpace(id) == "" || id == "." || id == ".." {
 		return ConsoleStatus{}, errConsoleMissing
 	}
@@ -85,15 +85,23 @@ func (r *ConsoleReader) Read(ctx context.Context, id string) (ConsoleStatus, err
 				break
 			}
 		}
-		// Media metadata is optional and may be unavailable while gaming.
-		var detail struct {
-			Status            commandStatus
-			ID, PlaybackState string
-		}
-		if err := r.get(ctx, "/consoles/"+url.PathEscape(id), &detail); err == nil && detail.Status.check() == nil && strings.EqualFold(detail.ID, id) {
-			s.Playback = detail.PlaybackState
-		}
 		return s, nil
 	}
 	return ConsoleStatus{}, errConsoleMissing
+}
+
+func (r *ConsoleReader) Read(ctx context.Context, id string) (ConsoleStatus, error) {
+	s, err := r.readDevice(ctx, id)
+	if err != nil {
+		return ConsoleStatus{}, err
+	}
+	// Media metadata is optional and may be unavailable while gaming.
+	var detail struct {
+		Status            commandStatus
+		ID, PlaybackState string
+	}
+	if err := r.get(ctx, "/consoles/"+url.PathEscape(id), &detail); err == nil && detail.Status.check() == nil && strings.EqualFold(detail.ID, id) {
+		s.Playback = detail.PlaybackState
+	}
+	return s, nil
 }

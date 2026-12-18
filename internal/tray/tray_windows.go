@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"xboxpipe/internal/bridge"
+	"xboxpipe/internal/kbm"
 )
 
 const (
@@ -26,14 +27,16 @@ type window struct {
 	canvas                           canvas
 	guide                            guideLight
 	hold                             guideHold
-	details                          bool
+	details, shortcuts               bool
 	hud                              hudWindow
 	record                           recorder
 	pressed                          action
 	hover                            action
 	visible, drag, menuOpen, closing bool
 	inactive                         time.Time
-	lastTip, lastError               string
+	lastTip                          string
+	lastIcon                         variant
+	lastError                        string
 	lastStatus                       bridge.Status
 	lastInputError                   string
 	shownInputHint                   bool
@@ -76,10 +79,10 @@ func Run(ctx context.Context, opts bridge.Options) error {
 		return err
 	}
 	defer w.destroy()
+	defer w.notify(nimDelete, 0, 0, "", "")
 	if err = w.refresh(nimAdd); err != nil {
 		return err
 	}
-	defer w.notify(nimDelete, 0, 0, "", "")
 	hwnd := w.hwnd
 	w.ctrl.OnChange(func() { postMessage.Call(hwnd, wmRefresh, 0, 0) })
 	defer w.ctrl.OnChange(nil)
@@ -173,6 +176,10 @@ func (w *window) destroy() {
 	}
 }
 
+func (w *window) alert(info string) {
+	w.notify(nimModify, nifInfo, 0, "", info)
+}
+
 func (w *window) notify(op, flags, icon uintptr, tip, info string) error {
 	data := iconData{Window: w.hwnd, ID: 1, Flags: uint32(flags), Message: wmTray, Icon: icon}
 	data.Size = uint32(unsafe.Sizeof(data))
@@ -192,7 +199,7 @@ func (w *window) refresh(op uintptr) error {
 	s := w.ctrl.State()
 	w.guide.change(guideState(s), time.Now())
 	if w.hover == guideButton || w.hover == wakeConsole {
-		w.hover = flyoutHit(guideX, guideY, s)
+		w.hover = w.flyoutHit(guideX, guideY, s)
 	}
 	if w.hover == reconnect && !canRetry(s) {
 		w.hover = nothing
@@ -207,53 +214,60 @@ func (w *window) refresh(op uintptr) error {
 	if w.visible {
 		invalidate.Call(w.hwnd, 0, 0)
 	}
-	tip := title + " — " + string(s.Status)
-	if s.KBMActive {
-		tip += " · 键鼠接管中 (按 " + s.KBMHotkey + " 退出)"
-	}
+	tip := fmt.Sprintf("%s · %s · 音量 %.0f%%", title, s.Status, 100*s.Volume)
 	if s.Console != "" {
 		tip += " · " + s.Console
 	}
 	if s.Muted {
 		tip += " · 已静音"
 	}
-	if s.MicActive {
-		tip += fmt.Sprintf(" · 麦克风开 (%d 包)", s.MicPacketsSent)
-	}
-	if s.MicError != "" {
+	switch {
+	case s.MicError != "":
 		tip += " · 麦克风错误"
+	case s.MicActive:
+		tip += fmt.Sprintf(" · 麦克风开 (%d 包)", s.MicPacketsSent)
+	case s.MicEnabled:
+		tip += " · 等待开麦"
+	default:
+		tip += " · 麦克风关"
+	}
+	key := shortcutText(s, kbm.ControlToggle)
+	if s.KBMActive {
+		tip += " · 键鼠接管中 (" + key + " 交还)"
+	} else {
+		tip += " · 键鼠关"
 	}
 	info := ""
 	if s.KBMActive && !w.shownInputHint {
-		info = "键鼠已接管 Xbox。按 " + s.KBMHotkey + " 交还电脑，紧急释放请按 Ctrl+Shift+Esc。"
+		info = "键鼠已接管 Xbox。按 " + key + " 交还电脑，紧急释放请按 Ctrl+Shift+Esc。"
 		w.shownInputHint = true
 	}
 	if s.Status == bridge.Paused && w.lastStatus != bridge.Paused {
-		info = "Xbox 已响应睡眠请求。自动重连已暂停，轻点面板上的 Xbox 键可唤醒。"
+		info = "串流已断开，Xbox 报告已休眠或关机。轻点面板上的 Xbox 键可唤醒并连接。"
 	}
-	if (s.Status == bridge.Error || s.Status == bridge.PowerFailed) && s.LastError != w.lastError {
+	if (s.Status == bridge.Error || s.Status == bridge.PowerFailed || s.Status == bridge.Connected) && s.LastError != "" && s.LastError != w.lastError {
 		info = s.LastError
 		if strings.Contains(info, "请重新登录") {
 			info += "。请在终端运行 xboxpipe.exe login，登录后点击「重连」。"
 		}
 	}
-	w.lastStatus = s.Status
-	w.lastError = s.LastError
-	if s.KBMError != "" && s.KBMError != w.lastInputError {
+	w.lastStatus, w.lastError = s.Status, s.LastError
+	if s.KBMError != "" && s.KBMError != w.lastInputError && !w.record.active {
 		info = s.KBMError
 	}
 	w.lastInputError = s.KBMError
-	if op == nimModify && tip == w.lastTip && info == "" {
+	icon := iconFor(s)
+	if op == nimModify && tip == w.lastTip && icon == w.lastIcon && info == "" {
 		return nil
 	}
 	flags := uintptr(nifMessage | nifTip | nifIcon)
 	if info != "" {
 		flags |= nifInfo
 	}
-	if err := w.notify(op, flags, w.icons[iconFor(s)], tip, info); err != nil {
+	if err := w.notify(op, flags, w.icons[icon], tip, info); err != nil {
 		return err
 	}
-	w.lastTip = tip
+	w.lastTip, w.lastIcon = tip, icon
 	return nil
 }
 
@@ -271,7 +285,7 @@ func (w *window) show() {
 }
 func (w *window) hide() {
 	if w.record.active {
-		w.recordHotkey(false)
+		w.recordHotkey(kbm.ControlNone)
 	}
 	w.cancelPress()
 	if !w.visible {
@@ -280,7 +294,7 @@ func (w *window) hide() {
 	w.visible = false
 	w.ctrl.SetPanelOpen(false)
 	w.animateGuide(false)
-	w.details = false
+	w.details, w.shortcuts = false, false
 	w.hover = nothing
 	showWindow.Call(w.hwnd, 0)
 	w.canvas.close()
@@ -288,7 +302,7 @@ func (w *window) hide() {
 
 func (w *window) sendPower(consoleID string, wake bool) {
 	if err := w.ctrl.RequestPower(consoleID, wake); err != nil {
-		w.notify(nimModify, nifInfo, 0, "", err.Error())
+		w.alert(err.Error())
 	}
 }
 
@@ -307,16 +321,30 @@ func (w *window) act(a action) {
 	case microphone:
 		w.ctrl.SetMicEnabled(!w.ctrl.MicEnabled())
 	case keyboardMouse:
-		if !w.ctrl.KBMEnabled() {
+		if s := w.ctrl.State(); !s.KBMEnabled && s.Status == bridge.Connected {
 			w.hide()
 		}
 		w.ctrl.ToggleKBM()
-	case recordHotkey:
+	case editShortcuts:
+		w.details = false
+		w.shortcuts = !w.shortcuts
+		w.hover = nothing
+		if !w.visible {
+			w.show()
+		}
+		invalidate.Call(w.hwnd, 0, 0)
+	case recordHotkey, recordLouder, recordQuieter, recordMute, recordMic:
 		w.details = false
 		if !w.visible {
 			w.show()
 		}
-		w.recordHotkey(!w.record.active)
+		target := a.binding()
+		if w.record.active {
+			target = kbm.ControlNone
+		}
+		w.recordHotkey(target)
+	case devices:
+		w.outputMenu()
 	case toggleHUD:
 		w.ctrl.SetKBMHUD(!w.ctrl.KBMHUD())
 	case reconnect:
@@ -325,10 +353,8 @@ func (w *window) act(a action) {
 		}
 	case openLog:
 		if err := w.openLog(); err != nil {
-			w.notify(nimModify, nifInfo, 0, "", "无法打开诊断日志："+err.Error())
+			w.alert("无法打开诊断日志：" + err.Error())
 		}
-	case devices:
-		w.outputMenu()
 	case more:
 		w.menu()
 	case quit:
@@ -432,6 +458,12 @@ func windowProc(hwnd, id, wp, lp uintptr) uintptr {
 				}
 				return 0
 			}
+			if w.shortcuts {
+				if wp == 27 {
+					w.act(editShortcuts)
+				}
+				return 0
+			}
 			switch wp {
 			case 27:
 				w.hide()
@@ -446,7 +478,7 @@ func windowProc(hwnd, id, wp, lp uintptr) uintptr {
 			}
 			return 0
 		case wmWheel:
-			if w.details {
+			if w.details || w.shortcuts {
 				return 0
 			}
 			w.ctrl.SetVolume(w.ctrl.Volume() + float64(int16(wp>>16))/120*.05)
@@ -488,10 +520,7 @@ func (w *window) toLogical(px, py int) (int, int) {
 
 func (w *window) mouse(id uintptr, x, y int) {
 	s := w.ctrl.State()
-	a := flyoutHit(x, y, s)
-	if w.details && y >= 72 && y < footerY {
-		a = nothing
-	}
+	a := w.flyoutHit(x, y, s)
 	if w.pressed == guideButton {
 		if a != guideButton || !w.hold.matches(s) {
 			w.cancelPress()
@@ -518,12 +547,12 @@ func (w *window) mouse(id uintptr, x, y int) {
 		return
 	}
 	if id == wmLeftDown {
-		if w.record.active && a != recordHotkey {
-			w.recordHotkey(false)
+		if w.record.active && a.binding() != w.record.target {
+			w.recordHotkey(kbm.ControlNone)
 			return
 		}
 		switch a {
-		case keyboardMouse, guideButton, wakeConsole, reconnect, quit, more, devices:
+		case keyboardMouse, editShortcuts, guideButton, wakeConsole, reconnect, quit, more, devices:
 			w.pressed = a
 			setCapture.Call(w.hwnd)
 			if a == guideButton {

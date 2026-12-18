@@ -17,17 +17,17 @@ type fakeInput struct {
 	events              chan<- kbm.Event
 	mode                string
 	mapping             kbm.KeyMap
-	binding             kbm.Hotkey
+	bindings            kbm.Hotkeys
 	reserved            uint32
 	sensitivity         float64
 	failStart, failSend bool
 }
 
-func (d *fakeInput) SetHotkey(h kbm.Hotkey) error {
+func (d *fakeInput) SetHotkey(a kbm.ControlAction, h kbm.Hotkey) error {
 	if d.reserved != 0 && h.VK == d.reserved {
 		return errors.New("reserved")
 	}
-	d.binding = h
+	d.bindings[a] = h
 	return nil
 }
 func (d *fakeInput) SetSensitivity(v float64) error { d.sensitivity = v; return nil }
@@ -210,16 +210,16 @@ func TestKBMPreferences(t *testing.T) {
 	if b.KBMHotkey() != "Ctrl+Alt+X" || b.MouseSensitivity() != 1 {
 		t.Fatal(b.State())
 	}
-	if err := b.SetKBMHotkey(" alt + z "); err != nil || d.binding.String() != "Alt+Z" {
-		t.Fatal(err, d.binding)
+	if err := b.SetKBMHotkey(" alt + z "); err != nil || d.bindings[kbm.ControlToggle].String() != "Alt+Z" {
+		t.Fatal(err, d.bindings)
 	}
 	if b.SetKBMHotkey("A") == nil || b.SetKBMHotkey("Ctrl+Q") == nil || b.KBMHotkey() != "Alt+Z" {
 		t.Fatal("invalid/conflict")
 	}
-	if err := b.RecordHotkey(true); err != nil || d.binding.VK != 0 {
+	if err := b.RecordHotkey(true); err != nil || d.bindings != (kbm.Hotkeys{}) {
 		t.Fatal(err)
 	}
-	if err := b.RecordHotkey(false); err != nil || d.binding.String() != "Alt+Z" {
+	if err := b.RecordHotkey(false); err != nil || d.bindings[kbm.ControlToggle].String() != "Alt+Z" {
 		t.Fatal(err)
 	}
 	if err := b.SetMouseSensitivity(4); err != nil || d.sensitivity != 3 {

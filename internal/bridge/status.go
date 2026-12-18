@@ -10,6 +10,11 @@ import (
 func (b *Controller) SetPanelOpen(open bool) {
 	b.mu.Lock()
 	b.panelOpen = open
+	if !open && b.state.Status == Connected {
+		// A failed sleep can leave the current stream intact. Restore the
+		// normal latency and storage header the next time the panel opens.
+		b.state.LastError = ""
+	}
 	b.mu.Unlock()
 	signal(b.panelWake)
 }
@@ -31,7 +36,7 @@ func (b *Controller) watchConsole(ctx context.Context, read func(context.Context
 				s, err := read(request)
 				cancel()
 				b.mu.Lock()
-				if ctx.Err() != nil || b.state.Status != Connected {
+				if ctx.Err() != nil || (b.state.Status != Connected && b.state.Status != Suspending) {
 					b.mu.Unlock()
 					return
 				}

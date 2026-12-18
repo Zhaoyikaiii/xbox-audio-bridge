@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"time"
 
@@ -51,7 +52,7 @@ func (b *Controller) Run(parent context.Context) error {
 	return b.runAttempts(parent, b.runConnection, b.consolePower)
 }
 
-func (b *Controller) runAttempts(parent context.Context, connect func(context.Context) error, power func(context.Context, string, bool) error) error {
+func (b *Controller) runAttempts(parent context.Context, connect func(context.Context) error, power powerCommand) error {
 	for b.ctx.Err() == nil && parent.Err() == nil {
 		attempt, cancel := context.WithCancel(b.ctx)
 		b.mu.Lock()
@@ -59,36 +60,33 @@ func (b *Controller) runAttempts(parent context.Context, connect func(context.Co
 		action, id := b.state.Status, b.state.ConsoleID
 		b.mu.Unlock()
 
-		// The previous attempt has stopped input, closed WebRTC and finished
-		// DELETE. No stream refresh can race the management token exchange.
-		if action == Suspending || action == Waking {
-			command, finish := context.WithTimeout(attempt, 35*time.Second)
-			err := power(command, id, action == Waking)
-			finish()
-			b.opts.diagnostic("console power wake=%t result=%q", action == Waking, result(err))
+		if action == Waking {
+			err := b.executePower(attempt, power, id, true)
 			if attempt.Err() != nil {
 				cancel()
 				break
 			}
-			if err != nil || action == Suspending {
-				if err != nil {
-					b.status(PowerFailed, powerMessage(action, err))
-				} else {
-					b.status(Paused, nil)
-				}
-				// Never reconnect after a sleep request, including an uncertain
-				// outcome. Wait for an explicit wake, reconnect or quit.
+			if err != nil {
+				b.status(PowerFailed, powerMessage(Waking, err))
 				<-attempt.Done()
 				cancel()
 				continue
 			}
 		}
 
-		// Manual reconnect cancels the whole attempt, including backoff or
-		// the wait for login. Resolve credentials and console again on retry.
 		b.status(Connecting, nil)
 		b.opts.diagnostic("connecting")
-		err := connect(attempt)
+		err, sleep := b.connectWithSleep(attempt, connect, power)
+		if sleep && attempt.Err() == nil {
+			if err != nil {
+				b.status(PowerFailed, powerMessage(Suspending, err))
+			} else {
+				b.status(Paused, nil)
+			}
+			<-attempt.Done()
+			cancel()
+			continue
+		}
 		if attempt.Err() == nil {
 			b.opts.diagnostic("disconnected result=%q", result(err))
 			if isConsoleEnded(err) {
@@ -161,7 +159,7 @@ func (b *Controller) runConnection(ctx context.Context) error {
 		start := time.Now()
 		err := b.session(ctx, conn)
 		retry, resolve := b.retrySession(err, renewed)
-		if ctx.Err() != nil || !retry {
+		if ctx.Err() != nil || !retry || b.State().Status == Suspending {
 			return err
 		}
 		if resolve {
@@ -245,7 +243,15 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 	defer b.cleanup(session)
 	setup, stopSetup := context.WithTimeout(ctx, 2*time.Minute)
 	defer stopSetup()
-	if err = session.Provision(setup, conn.transfer, func(state string) { b.log("xHome: %s", state) }); err != nil {
+	if err = session.Provision(setup, conn.transfer, func(state string) {
+		b.log("xHome: %s", state)
+		switch state {
+		case "WaitingForServer", "Provisioning", "ReadyToConnect", "Provisioned", "Failed", "Error":
+			b.opts.diagnostic("provision state=%s", state)
+		default:
+			b.opts.diagnostic("provision state=other")
+		}
+	}); err != nil {
 		b.opts.diagnostic("provision result=%q", result(err))
 		return err
 	}
@@ -259,6 +265,7 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 		b.opts.diagnostic("peer setup result=%q", result(err))
 		return err
 	}
+	b.opts.diagnostic("peer setup result=ok")
 	stopSetup()
 	live, stop := context.WithCancel(ctx)
 	b.setInputPeer(peer)
@@ -283,6 +290,7 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 		b.mu.Lock()
 		b.counters = &peer.Stats
 		b.state.Status = Connected
+		b.state.LastError = ""
 		if b.state.KBMError == errWaitForConsole.Error() {
 			b.state.KBMError = ""
 		}
@@ -306,6 +314,7 @@ func (b *Controller) session(ctx context.Context, conn *connection) error {
 		b.mu.Lock()
 		b.counters = nil
 		b.state.NetworkRTT = 0
+		b.state.LastError = ""
 		b.state.ConsoleStatus = xal.ConsoleStatus{}
 		b.state.StatusChecked = time.Time{}
 		b.state.StatusUnavailable = false
@@ -350,6 +359,7 @@ func (b *Controller) keepalive(ctx context.Context, s *xhome.Session) error {
 	defer ticker.Stop()
 	failures := 0
 	hadSuccess := false
+	lastDecoded := b.State().Decoded
 	for {
 		select {
 		case <-ctx.Done():
@@ -360,12 +370,24 @@ func (b *Controller) keepalive(ctx context.Context, s *xhome.Session) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			decoded := b.State().Decoded
+			progress := decoded > lastDecoded
+			lastDecoded = decoded
 			if err != nil {
-				failures++
-				b.opts.diagnostic("keepalive result=%q failures=%d elapsed_ms=%d", result(err), failures, time.Since(start).Milliseconds())
 				if errors.Is(err, xhome.ErrSessionEnded) {
+					b.opts.diagnostic("keepalive result=%q elapsed_ms=%d", result(err), time.Since(start).Milliseconds())
 					return err
 				}
+				// A keepalive POST can return 400 while WebRTC continues to
+				// deliver audio. Keep polling without tearing down that peer.
+				// monitor independently detects stalled audio and peer failures.
+				if progress && transport.IsStatus(err, http.StatusBadRequest) && !errors.Is(err, xhome.ErrCredentials) {
+					b.opts.diagnostic("keepalive result=%q audio_progress=true decoded=%d elapsed_ms=%d", result(err), decoded, time.Since(start).Milliseconds())
+					failures = 0
+					continue
+				}
+				failures++
+				b.opts.diagnostic("keepalive result=%q failures=%d elapsed_ms=%d", result(err), failures, time.Since(start).Milliseconds())
 				if failures >= 2 {
 					return &keepaliveError{cause: err, hadSuccess: hadSuccess}
 				}

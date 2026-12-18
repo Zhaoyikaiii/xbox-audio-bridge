@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"time"
 
 	"xboxpipe/internal/config"
 	"xboxpipe/internal/kbm"
@@ -22,7 +23,7 @@ type gamepad interface {
 var errWaitForConsole = errors.New("等待主机连接后才可开启键鼠控制")
 
 type capture interface {
-	SetHotkey(kbm.Hotkey) error
+	SetHotkey(kbm.ControlAction, kbm.Hotkey) error
 	SetSensitivity(float64) error
 	StartMode(string, float64, kbm.KeyMap, chan<- kbm.Event) error
 	Release() error
@@ -77,20 +78,16 @@ func (b *Controller) loadPreferences() {
 	if b.opts.MouseSensitivity != 0 {
 		prefs.MouseSensitivity = config.ClampSensitivity(b.opts.MouseSensitivity)
 	}
-	h, parseErr := kbm.ParseHotkey(prefs.ToggleHotkey)
-	if parseErr != nil {
-		prefs.ToggleHotkey = config.DefaultHotkey
-	} else {
-		prefs.ToggleHotkey = h.String()
-	}
+	keys, parseErr := kbm.LoadHotkeys(prefs)
+	b.state.Hotkeys = keys
 	if err = errors.Join(err, parseErr); err != nil {
 		b.state.KBMError = err.Error()
 	}
-	b.state.KBMHotkey, b.state.KBMMode, b.state.KBMHUD, b.state.MouseSensitivity = prefs.ToggleHotkey, config.NormalizeKBMMode(prefs.KBMMode), !prefs.HideKBMHUD, prefs.MouseSensitivity
+	b.state.KBMMode, b.state.KBMHUD, b.state.MouseSensitivity = config.NormalizeKBMMode(prefs.KBMMode), !prefs.HideKBMHUD, prefs.MouseSensitivity
 }
 
 func (b *Controller) KBMEnabled() bool          { return b.State().KBMEnabled }
-func (b *Controller) KBMHotkey() string         { return b.State().KBMHotkey }
+func (b *Controller) KBMHotkey() string         { return b.State().Hotkeys[kbm.ControlToggle].String() }
 func (b *Controller) KBMMode() string           { return b.State().KBMMode }
 func (b *Controller) KBMHUD() bool              { return b.State().KBMHUD }
 func (b *Controller) MouseSensitivity() float64 { return b.State().MouseSensitivity }
@@ -163,6 +160,9 @@ func (b *Controller) inputResult(err error) {
 	b.mu.Lock()
 	changed := active != b.state.KBMActive
 	b.state.KBMEnabled, b.state.KBMActive = active, active
+	if active || !b.state.KBMHUD {
+		b.state.LastAudioShortcut = time.Time{}
+	}
 	b.state.KBMError = ""
 	if err != nil {
 		b.state.KBMError = err.Error()
@@ -191,14 +191,10 @@ func (b *Controller) startInput() error {
 	}
 	// Retry a registration that was unavailable at startup before touching
 	// the remote controller. An unchanged registration is a no-op.
-	h, err := kbm.ParseHotkey(b.KBMHotkey())
-	if err != nil {
-		return err
-	}
-	if err = i.device.SetHotkey(h); err != nil {
-		return err
-	}
 	state := b.State()
+	if err := b.bindHotkey(kbm.ControlToggle, state.Hotkeys[kbm.ControlToggle]); err != nil {
+		return err
+	}
 	mapping, err := kbm.ParseKeyMap(state.XboxKeyMap, state.CtrlCapsSwapped)
 	if err != nil {
 		return err
@@ -321,8 +317,31 @@ func (i *inputControl) release() error {
 	return errors.Join(err, i.peer.SetGamepadAttached(false))
 }
 
+// Called with input.mu held. A conflict with another app should disable
+// only the affected shortcut, including when the recorder restores bindings.
+func (b *Controller) bindHotkey(a kbm.ControlAction, h kbm.Hotkey) error {
+	err := b.input.device.SetHotkey(a, h)
+	b.mu.Lock()
+	b.state.HotkeyUnavailable[a] = err != nil
+	b.mu.Unlock()
+	return err
+}
+
+func (b *Controller) restoreHotkeys() error {
+	keys := b.State().Hotkeys
+	var err error
+	for a := kbm.ControlToggle; a < kbm.ControlCount; a++ {
+		err = errors.Join(err, b.bindHotkey(a, keys[a]))
+	}
+	return err
+}
+
 func (b *Controller) SetKBMHotkey(s string) error {
-	h, err := kbm.ParseHotkey(s)
+	return b.SetHotkey(kbm.ControlToggle, s)
+}
+
+func (b *Controller) SetHotkey(a kbm.ControlAction, spec string) error {
+	h, err := kbm.ParseHotkey(spec)
 	if err != nil {
 		return err
 	}
@@ -332,33 +351,59 @@ func (b *Controller) SetKBMHotkey(s string) error {
 		i.mu.Unlock()
 		return errors.New("请先将键鼠交还电脑")
 	}
+	keys := b.State().Hotkeys
+	if err = keys.Check(a, h); err != nil {
+		i.mu.Unlock()
+		return err
+	}
 	if i.device != nil {
-		err = i.device.SetHotkey(h)
+		err = i.device.SetHotkey(a, h)
 	}
 	if err == nil {
-		err = config.UpdateSettings(func(s *config.Settings) { s.ToggleHotkey = h.String() })
-		if err != nil && i.device != nil {
-			var old kbm.Hotkey
-			if !i.recording {
-				old, _ = kbm.ParseHotkey(b.KBMHotkey())
+		err = config.UpdateSettings(func(s *config.Settings) {
+			switch a {
+			case kbm.ControlToggle:
+				s.ToggleHotkey = h.String()
+			case kbm.ControlVolUp:
+				s.VolumeUpHotkey = h.String()
+			case kbm.ControlVolDown:
+				s.VolumeDownHotkey = h.String()
+			case kbm.ControlMute:
+				s.MuteHotkey = h.String()
+			case kbm.ControlMic:
+				s.MicHotkey = h.String()
 			}
-			err = errors.Join(err, i.device.SetHotkey(old))
+		})
+		if err != nil && i.device != nil {
+			old := keys[a]
+			if i.recording {
+				old = kbm.Hotkey{}
+			}
+			err = errors.Join(err, i.device.SetHotkey(a, old))
 		}
 	}
+	var restoreErr error
 	if err == nil {
-		i.recording = false
 		b.mu.Lock()
-		b.state.KBMHotkey = h.String()
+		b.state.Hotkeys[a], b.state.HotkeyUnavailable[a] = h, false
 		b.mu.Unlock()
+		if i.recording && i.device != nil {
+			restoreErr = b.restoreHotkeys()
+		}
+		i.recording = false
 	}
-	b.inputResult(err)
+	// The recorder displays its own errors until the user retries or
+	// cancels. A rejected audio key must not leave a keyboard fault behind.
+	if !i.recording {
+		b.inputResult(errors.Join(err, restoreErr))
+	}
 	i.mu.Unlock()
 	b.notify()
 	return err
 }
 
-// Suspend the old binding so recording that same combination reaches the
-// foreground window. Cancelling never overwrites the preference file.
+// Suspend all bindings while recording. Trying a key already assigned to
+// the mic must never turn the mic on. Cancelling makes no disk changes.
 func (b *Controller) RecordHotkey(record bool) error {
 	i := &b.input
 	i.mu.Lock()
@@ -369,17 +414,19 @@ func (b *Controller) RecordHotkey(record bool) error {
 	if i.sender != nil {
 		return errors.New("请先将键鼠交还电脑")
 	}
-	var h kbm.Hotkey
-	if !record {
-		h, _ = kbm.ParseHotkey(b.KBMHotkey())
+	i.recording = record
+	if i.device == nil {
+		return nil
 	}
-	if i.device != nil {
-		if err := i.device.SetHotkey(h); err != nil {
+	if !record {
+		return b.restoreHotkeys()
+	}
+	for a := kbm.ControlToggle; a < kbm.ControlCount; a++ {
+		if err := i.device.SetHotkey(a, kbm.Hotkey{}); err != nil {
 			i.recording = false
-			return err
+			return errors.Join(err, b.restoreHotkeys())
 		}
 	}
-	i.recording = record
 	return nil
 }
 

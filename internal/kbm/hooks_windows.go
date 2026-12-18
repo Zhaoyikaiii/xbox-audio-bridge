@@ -20,12 +20,12 @@ type inputState struct {
 	mapper        Mapper
 	native        NativeTracker
 	useNative     bool
-	hotkey        Hotkey
+	hotkeys       Hotkeys
 	mapping       KeyMap
 	localHeld     [256]bool
 	mappedHeld    [256]uint8
 	inherited     [256]bool
-	ctrlSwallowed [256]bool
+	ctrlSwallowed [256]ControlAction
 	exiting       bool
 	drain         uint32
 }
@@ -70,10 +70,16 @@ func (s *inputState) keyEvent(v uint32, down bool) (swallow bool, ev Event, hasE
 		if !down {
 			s.inherited[v] = false
 		}
-		return down || v == s.hotkey.VK, Event{}, false
+		return down || v == s.hotkeys[ControlToggle].VK, Event{}, false
 	}
-	if !down && s.ctrlSwallowed[v] {
-		s.ctrlSwallowed[v] = false
+	if held := s.ctrlSwallowed[v]; held != ControlNone {
+		// A modifier release during auto-repeat must not turn the same
+		// physical key press into another action or a game input.
+		if !down {
+			s.ctrlSwallowed[v] = ControlNone
+		} else if held.Repeats() && s.hotkeys[held].Modifiers == s.modifiers() {
+			return true, Event{Kind: EventControl, Control: held}, true
+		}
 		return true, Event{}, false
 	}
 	if down && !s.localHeld[v] {
@@ -82,42 +88,23 @@ func (s *inputState) keyEvent(v uint32, down bool) (swallow bool, ev Event, hasE
 			s.exiting = true
 			return false, Event{}, false
 		}
-		if v == s.hotkey.VK && mods&s.hotkey.Modifiers == s.hotkey.Modifiers {
+		// Match exact audio bindings before the toggle's extra-modifier
+		// fallback, e.g. Ctrl+Alt+V for mic with Ctrl+V for capture.
+		for a := ControlVolUp; a < ControlCount; a++ {
+			if h := s.hotkeys[a]; h.VK != 0 && h.VK == v && h.Modifiers == mods {
+				s.ctrlSwallowed[v] = a
+				return true, Event{Kind: EventControl, Control: a}, true
+			}
+		}
+		if h := s.hotkeys[ControlToggle]; h.VK == v && mods&h.Modifiers == h.Modifiers {
 			s.exiting = true
 			s.drain = v
 			return true, Event{}, false
 		}
 	}
-	// In-capture local audio/mic controls: Ctrl+Alt+Up/Down (volume), M (mute), V (mic).
-	// Checked after ToggleHotkey so the user's custom toggle hotkey always wins.
-	if down && !s.localHeld[v] {
-		mods := s.modifiers()
-		if mods == Ctrl|Alt {
-			switch v {
-			case 0x26: // VK_UP (allows repeat for smooth volume ramp)
-				s.ctrlSwallowed[v] = true
-				return true, Event{Kind: EventControl, Control: ControlVolUp}, true
-			case 0x28: // VK_DOWN
-				s.ctrlSwallowed[v] = true
-				return true, Event{Kind: EventControl, Control: ControlVolDown}, true
-			case 'M':
-				if !s.ctrlSwallowed[v] {
-					s.ctrlSwallowed[v] = true
-					return true, Event{Kind: EventControl, Control: ControlMute}, true
-				}
-				return true, Event{}, false
-			case 'V':
-				if !s.ctrlSwallowed[v] {
-					s.ctrlSwallowed[v] = true
-					return true, Event{Kind: EventControl, Control: ControlMic}, true
-				}
-				return true, Event{}, false
-			}
-		}
-	}
 	// Keep local shortcuts on Windows VKs. Multiple keys may map to the same
 	// Xbox key, so release it only when the last source has been released.
-	if s.ctrlSwallowed[v] || s.localHeld[v] == down {
+	if s.localHeld[v] == down {
 		return true, Event{}, false
 	}
 	s.localHeld[v] = down

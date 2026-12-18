@@ -22,17 +22,17 @@ type connection struct {
 }
 
 func Consoles(ctx context.Context, auth xal.Client) ([]xhome.Console, error) {
-	list, _, err := resolve(ctx, auth, nil)
+	list, _, err := resolve(ctx, auth, nil, new(sync.Mutex))
 	return list, err
 }
 
-func resolve(ctx context.Context, auth xal.Client, o *Options) ([]xhome.Console, *connection, error) {
+func resolve(ctx context.Context, auth xal.Client, o *Options, refreshMu *sync.Mutex) ([]xhome.Console, *connection, error) {
 	tokens, err := auth.Credentials(ctx, false)
 	if err != nil {
 		return nil, nil, err
 	}
 	// Chat SDP can race keepalive. Serialize refreshes and token rotation.
-	var tokenMu, refreshMu sync.Mutex
+	var tokenMu sync.Mutex
 	service := &xhome.Client{HTTP: auth.HTTP, Base: tokens.BaseURI, Bearer: func(ctx context.Context, force bool) (string, error) {
 		tokenMu.Lock()
 		defer tokenMu.Unlock()
@@ -109,7 +109,7 @@ func (b *Controller) connect(ctx context.Context) (*connection, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, conn, err := resolve(ctx, xal.Client{HTTP: client, Store: store}, &b.opts)
+	_, conn, err := resolve(ctx, xal.Client{HTTP: client, Store: store}, &b.opts, &b.refreshMu)
 	if err != nil {
 		client.CloseIdleConnections()
 	}

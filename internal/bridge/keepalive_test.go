@@ -99,6 +99,71 @@ func TestKeepaliveRecovery(t *testing.T) {
 	}
 }
 
+func TestKeepaliveWithLiveAudio(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		code                   int
+		advance, rejectRefresh bool
+		want                   string
+	}{
+		{"explicit end", 200, true, false, "session_ended"},
+		{"no further audio", 400, false, false, "HTTP 400"},
+		{"permission denied", 403, true, false, "HTTP 403"},
+		{"credentials rejected", 401, true, true, "HTTP 400"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				stats := &rtc.Counters{}
+				var buf bytes.Buffer
+				b := &Controller{counters: stats, opts: Options{Diagnostics: log.New(&buf, "", 0)}}
+				client := xhome.Client{Base: "https://example.invalid", Bearer: func(_ context.Context, force bool) (string, error) {
+					if force && tc.rejectRefresh {
+						return "", &transport.StatusError{Code: 400}
+					}
+					return "test", nil
+				}}
+				const liveChecks = 6
+				n := 0
+				client.HTTP = &http.Client{Transport: fakeHTTP(func(r *http.Request) (*http.Response, error) {
+					code, body := 200, `{"sessionId":"test"}`
+					if strings.HasSuffix(r.URL.Path, "/keepalive") {
+						n++
+						if n > liveChecks+2 {
+							t.Fatal("keepalive failed to stop")
+						}
+						code, body = 400, "private response"
+						if n <= liveChecks || tc.advance {
+							stats.Decoded.Add(1500)
+						}
+						if n > liveChecks {
+							code = tc.code
+							if code == 200 {
+								body = `{"code":"SessionNotActive"}`
+							}
+						}
+					}
+					return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}, nil
+				})}
+				session, err := client.Start(t.Context(), "test")
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = b.keepalive(t.Context(), session)
+				wantChecks := liveChecks + 2
+				if tc.code == 200 {
+					wantChecks--
+				}
+				if result(err) != tc.want || n != wantChecks || errors.Is(err, xhome.ErrCredentials) != tc.rejectRefresh {
+					t.Fatalf("requests=%d error=%v", n, err)
+				}
+				if strings.Count(buf.String(), "audio_progress=true") != liveChecks || strings.Contains(buf.String(), "private") {
+					t.Fatal(buf.String())
+				}
+			})
+		})
+	}
+}
+
 func TestRetrySession(t *testing.T) {
 	b := &Controller{opts: Options{Reconnect: true}}
 	for _, err := range []error{rtc.ErrConsoleDisconnected, xhome.ErrSessionEnded, &transport.StatusError{Code: 403}} {

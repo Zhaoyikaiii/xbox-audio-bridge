@@ -7,6 +7,7 @@ import (
 	"xboxpipe/internal/audio"
 	"xboxpipe/internal/bridge"
 	"xboxpipe/internal/config"
+	"xboxpipe/internal/kbm"
 )
 
 const (
@@ -55,64 +56,66 @@ var kbmModes = []struct {
 	{"虚拟手柄 (通用游戏)", config.KBMModeGamepad},
 }
 
+func keyMapLabel(s bridge.State, i int) string {
+	if keyMaps[i].value == "auto" && s.CtrlCapsSwapped {
+		return "自动（还原左 Ctrl 和 Caps Lock）"
+	}
+	return keyMaps[i].label
+}
+
+func (w *window) optionItems(menu uintptr, a action) string {
+	s := w.ctrl.State()
+	item := func(id int, label string, checked bool) {
+		var flags uintptr
+		if checked {
+			flags = mfChecked
+		}
+		addItem(menu, flags, uintptr(id), label)
+	}
+	switch a {
+	case mappingMenu:
+		custom := true
+		for i, k := range keyMaps {
+			checked := k.value == s.XboxKeyMap
+			item(keyMapBase+i, keyMapLabel(s, i), checked)
+			custom = custom && !checked
+		}
+		if custom {
+			addItem(menu, mfDisabled|mfChecked, 0, "自定义 · "+s.XboxKeyMap)
+		}
+		return "Xbox 按键映射"
+	case modeMenu:
+		for i, k := range kbmModes {
+			item(kbmModeBase+i, k.label, s.KBMMode == k.value)
+		}
+		return "键鼠模式"
+	default:
+		for i, k := range sensitivities {
+			item(sensitivityBase+i, k.label, s.MouseSensitivity == k.value)
+		}
+		return "鼠标灵敏度"
+	}
+}
+
 func (w *window) inputMenu(menu uintptr) {
 	s := w.ctrl.State()
 	label := "开启键鼠控制"
 	if s.KBMEnabled {
 		label = "关闭键鼠控制"
 	}
-	addItem(menu, 0, uintptr(keyboardMouse), label+" ("+s.KBMHotkey+")")
-	addItem(menu, 0, uintptr(recordHotkey), "设置键鼠切换快捷键…")
-	if sub, _, _ := createMenu.Call(); sub != 0 {
-		custom := true
-		for i, item := range keyMaps {
-			if item.value == "auto" && s.CtrlCapsSwapped {
-				item.label = "自动（还原左 Ctrl 和 Caps Lock）"
-			}
-			flags := uintptr(0)
-			if item.value == s.XboxKeyMap {
-				flags = mfChecked
-				custom = false
-			}
-			addItem(sub, flags, uintptr(keyMapBase+i), item.label)
-		}
-		if custom {
-			addItem(sub, mfDisabled|mfChecked, 0, "自定义 · "+s.XboxKeyMap)
-		}
-		if !addItem(menu, mfPopup, sub, "Xbox 按键映射") {
-			destroyMenu.Call(sub)
-		}
-	}
-	hudFlags := uintptr(0)
+	addItem(menu, 0, uintptr(keyboardMouse), label+" ("+shortcutText(s, kbm.ControlToggle)+")")
+	addItem(menu, 0, uintptr(editShortcuts), "快捷键设置…")
+	var flags uintptr
 	if s.KBMHUD {
-		hudFlags = mfChecked
+		flags = mfChecked
 	}
-	addItem(menu, hudFlags, uintptr(toggleHUD), "接管时显示快捷键浮窗")
-	if modeSub, _, _ := createMenu.Call(); modeSub != 0 {
-		for i, item := range kbmModes {
-			flags := uintptr(0)
-			if s.KBMMode == item.value {
-				flags = mfChecked
+	addItem(menu, flags, uintptr(toggleHUD), "显示快捷键浮窗 (HUD)")
+	for _, a := range []action{mappingMenu, modeMenu, sensitivityMenu} {
+		if sub, _, _ := createMenu.Call(); sub != 0 {
+			if !addItem(menu, mfPopup, sub, w.optionItems(sub, a)) {
+				destroyMenu.Call(sub)
 			}
-			addItem(modeSub, flags, uintptr(kbmModeBase+i), item.label)
 		}
-		if !addItem(menu, mfPopup, modeSub, "键鼠模式") {
-			destroyMenu.Call(modeSub)
-		}
-	}
-	sub, _, _ := createMenu.Call()
-	if sub == 0 {
-		return
-	}
-	for i, item := range sensitivities {
-		flags := uintptr(0)
-		if s.MouseSensitivity == item.value {
-			flags = mfChecked
-		}
-		addItem(sub, flags, uintptr(sensitivityBase+i), item.label)
-	}
-	if !addItem(menu, mfPopup, sub, "鼠标灵敏度") {
-		destroyMenu.Call(sub)
 	}
 }
 
@@ -166,7 +169,7 @@ func (w *window) selectDevice(item choice) {
 		err = w.ctrl.SetOutputDevice(item.id)
 	}
 	if err != nil {
-		w.notify(nimModify, nifInfo, 0, "", err.Error())
+		w.alert(err.Error())
 	}
 }
 
@@ -204,23 +207,23 @@ func (w *window) menu() {
 	w.menuOpen = true
 	defer func() { w.menuOpen = false }()
 	items := make(map[uintptr]choice)
+	s := w.ctrl.State()
 	muteText, micText := "静音", "打开麦克风"
-	if w.ctrl.Muted() {
+	if s.Muted {
 		muteText = "取消静音"
 	}
-	if w.ctrl.MicEnabled() {
+	if s.MicEnabled {
 		micText = "关闭麦克风"
 	}
 	addItem(menu, 0, uintptr(show), "打开控制面板")
 	addItem(menu, mfSeparator, 0, "")
-	addItem(menu, 0, uintptr(mute), muteText)
-	addItem(menu, 0, uintptr(microphone), micText)
+	addItem(menu, 0, uintptr(mute), muteText+" ("+shortcutText(s, kbm.ControlMute)+")")
+	addItem(menu, 0, uintptr(microphone), micText+" ("+shortcutText(s, kbm.ControlMic)+")")
 	w.inputMenu(menu)
 	addItem(menu, mfSeparator, 0, "")
 	w.submenu(menu, items, false)
 	w.submenu(menu, items, true)
 	addItem(menu, mfSeparator, 0, "")
-	s := w.ctrl.State()
 	switch {
 	case s.Status == bridge.Suspending || s.Status == bridge.Waking:
 		addItem(menu, mfDisabled, 0, string(s.Status)+"…")
@@ -245,6 +248,14 @@ func (w *window) menu() {
 		w.sendPower(s.ConsoleID, id == uintptr(wakeConsole))
 		return
 	}
+	if item, ok := items[id]; ok {
+		w.selectDevice(item)
+		return
+	}
+	w.selectOption(id)
+}
+
+func (w *window) selectOption(id uintptr) {
 	if id >= sensitivityBase && id < sensitivityBase+uintptr(len(sensitivities)) {
 		w.ctrl.SetMouseSensitivity(sensitivities[id-sensitivityBase].value)
 		return
@@ -255,12 +266,8 @@ func (w *window) menu() {
 	}
 	if id >= keyMapBase && id < keyMapBase+uintptr(len(keyMaps)) {
 		if err := w.ctrl.SetXboxKeyMap(keyMaps[id-keyMapBase].value); err != nil {
-			w.notify(nimModify, nifInfo, 0, "", err.Error())
+			w.alert(err.Error())
 		}
-		return
-	}
-	if item, ok := items[id]; ok {
-		w.selectDevice(item)
 		return
 	}
 	w.act(action(id))

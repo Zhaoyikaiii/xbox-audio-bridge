@@ -45,6 +45,8 @@ func result(err error) string {
 		return "power_rejected"
 	case errors.Is(err, xal.ErrPowerUnknown):
 		return "power_unconfirmed"
+	case errors.Is(err, xal.ErrStillOn):
+		return "console_still_on"
 	case errors.As(err, &dns):
 		return "dns"
 	case errors.Is(err, context.DeadlineExceeded):

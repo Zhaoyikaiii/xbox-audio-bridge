@@ -68,6 +68,9 @@ func (p *Peer) drain(t *webrtc.TrackRemote) {
 		}
 		p.Stats.Video.Add(1)
 		p.Stats.VideoBytes.Add(uint64(n))
+		if feed := p.menuVideo.Load(); feed != nil {
+			feed.push(buf[:n])
+		}
 	}
 }
 
