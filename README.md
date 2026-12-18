@@ -37,7 +37,7 @@ Enable **Remote features** under **Settings → Devices & connections** on your 
 installer="$(curl -fsSL https://github.com/Zhaoyikaiii/xboxpipe/releases/latest/download/install.sh)" && /bin/bash -c "$installer"
 ```
 
-The installer verifies the download and starts xboxpipe. Follow the device-code prompt to sign in on first launch.
+The installer verifies the download and starts the command-line player. Follow the device-code prompt to sign in on first launch. To install without starting a stream, append `-InstallOnly` to the Windows command or `-- --install-only` to the macOS command.
 
 For a manual install, extract the archive and run `.\xboxpipe.exe start` on Windows or `./xboxpipe start` on macOS. Download the archive for your system from [GitHub Releases](https://github.com/Zhaoyikaiii/xboxpipe/releases/latest).
 
@@ -49,7 +49,16 @@ To switch from `xbox-audio-bridge`, run the installer above. xboxpipe can read y
 - While streaming, press `v` to toggle the mic, `m` to mute, `+` or `-` to adjust volume, and `q` to quit.
 - On Windows, `xboxpipe-tray.exe` and `xboxpipe tray` start idle. Opening the panel or changing settings leaves the Xbox asleep. To start streaming, click the Xbox button at the top left of the panel or choose **连接 Xbox** from the tray menu. Connecting can wake the console. The CLI commands `run` and `start` still connect immediately.
 - Press `Ctrl+Alt+X` on Windows to toggle keyboard and mouse control and `Ctrl+Shift+Esc` to release it immediately.
-- Run `update` to install the latest release or `update --check` to check for it. Restart the Windows tray app after an update.
+- Run `update` to update the CLI and Windows tray or `update --check` to check for a release. To update the Mac menu bar app too, run the macOS installer again. Quit and reopen the desktop app after updating.
+
+### Start at login
+
+Both desktop apps start idle. **Starting at login is off by default.** Turning it on starts the app for your account when you sign in to the computer. The Xbox stays asleep until you choose to connect. Use the same menu item to turn it off.
+
+- **Windows** — Right-click the Xbox tray icon and select **开机自启（登录 Windows 后）**. Keep the program in a permanent folder. If you move it, turn the option off and back on from the new location.
+- **Mac** — Open `~/Applications/xboxpipe.app` or drag the app from the archive to Applications. Click the Xbox menu bar icon and select **登录时自动启动**. If macOS requests approval, allow xboxpipe in System Settings under Login Items.
+
+On Mac, choose **登录 Microsoft 账号…** on first use, then **连接 Xbox** to stream. The menu includes volume, mute and microphone controls. The app and CLI share the saved account and audio preferences. Both Apple silicon and Intel archives include the menu bar app and the standalone CLI. The Mac builds are ad hoc signed and are not notarized.
 
 ### Windows tray shortcuts
 
