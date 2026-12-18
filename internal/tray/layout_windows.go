@@ -50,6 +50,7 @@ const (
 	toggleDetails
 	guideButton
 	more
+	startAtLogin
 )
 
 var recordingActions = [...]action{

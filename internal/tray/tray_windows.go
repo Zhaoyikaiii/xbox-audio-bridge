@@ -355,6 +355,10 @@ func (w *window) act(a action) {
 		if canRetry(w.ctrl.State()) {
 			w.ctrl.Reconnect()
 		}
+	case startAtLogin:
+		if err := toggleLogin(); err != nil {
+			w.alert("无法更改开机自启设置：" + err.Error())
+		}
 	case openLog:
 		if err := w.openLog(); err != nil {
 			w.alert("无法打开诊断日志：" + err.Error())

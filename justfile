@@ -15,6 +15,7 @@ check:
 
 [windows]
 build:
+    go run ./tools/icon windows
     go build -trimpath -ldflags "-s -w -X main.version={{version}}" -o dist/bin/{{name}}.exe ./cmd/{{name}}
     go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/bin/{{name}}-tray.exe ./cmd/{{name}}-tray
 

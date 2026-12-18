@@ -239,6 +239,14 @@ func (w *window) menu() {
 			addItem(menu, 0, uintptr(wakeConsole), "唤醒并连接 Xbox")
 		}
 	}
+	addItem(menu, mfSeparator, 0, "")
+	var loginFlags uintptr
+	if on, err := loginEnabled(loginKey); err != nil {
+		loginFlags = mfDisabled
+	} else if on {
+		loginFlags = mfChecked
+	}
+	addItem(menu, loginFlags, uintptr(startAtLogin), "开机自启（登录 Windows 后）")
 	addItem(menu, 0, uintptr(openLog), "打开诊断日志")
 	addItem(menu, 0, uintptr(quit), "退出")
 	pos := cursor()

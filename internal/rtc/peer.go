@@ -140,7 +140,10 @@ func (p *Peer) NetworkRTT() time.Duration {
 	if p.pc.ConnectionState() != webrtc.PeerConnectionStateConnected {
 		return 0
 	}
-	pair, ok := p.transport().GetSelectedCandidatePairStats()
+	return pairRTT(p.transport().GetSelectedCandidatePairStats())
+}
+
+func pairRTT(pair webrtc.ICECandidatePairStats, ok bool) time.Duration {
 	if !ok || pair.ResponsesReceived == 0 || pair.CurrentRoundTripTime <= 0 {
 		return 0
 	}

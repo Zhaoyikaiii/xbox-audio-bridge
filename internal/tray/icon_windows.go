@@ -1,9 +1,9 @@
 package tray
 
 import (
-	"math"
 	"unsafe"
 
+	"xboxpipe/internal/appicon"
 	"xboxpipe/internal/bridge"
 )
 
@@ -73,7 +73,7 @@ func emblem(x, y float64, v variant) uint32 {
 	if x*x+y*y > 1 {
 		return 0
 	}
-	bg := uint32(0x107c10)
+	bg := uint32(appicon.Green)
 	if v == dim {
 		bg = 0x53585e
 	}
@@ -83,19 +83,8 @@ func emblem(x, y float64, v variant) uint32 {
 	if v == muted || v == mutedLive {
 		bg = 0x545c62
 	}
-	x = math.Abs(x)
-	// x is measured from the symmetry axis. The top is a shallow arch,
-	// the legs flare outward along the surface of the sphere.
-	if y < -.32 {
-		t := (-.32 - y) / .46
-		if t <= 1 && math.Abs(x-(.03+.28*t+.34*t*t)) < .193*(1-t*t)+.019 {
-			return 0xffffff
-		}
-	} else {
-		t := (y + .32) / 1.075
-		if t <= 1 && math.Abs(x-(.03+1.08*t-.445*t*t)) < .193*(1-t*t)+.019 {
-			return 0xffffff
-		}
+	if appicon.Mark(x, y) {
+		return 0xffffff
 	}
 	return bg
 }

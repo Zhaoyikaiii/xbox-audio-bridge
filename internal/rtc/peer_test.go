@@ -148,17 +148,36 @@ func TestLocalPeer(t *testing.T) {
 	if ring.Stats().BufferedMS != 30 || p.Pair() == "pending" {
 		t.Fatal("expected a full bounded queue and an ICE pair")
 	}
-	// A selected pair may already carry media before its first timed ICE
-	// response. Wait for the regular connectivity check in that case.
-	rtt := p.NetworkRTT()
-	for rtt == 0 {
+	// A local ICE response can complete within a single clock tick. Require
+	// a real response and compare the reading to a stable stats snapshot.
+	for {
+		pair, ok := p.transport().GetSelectedCandidatePairStats()
+		if ok && pair.ResponsesReceived > 0 {
+			got := p.NetworkRTT()
+			after, valid := p.transport().GetSelectedCandidatePairStats()
+			if valid && after.ResponsesReceived == pair.ResponsesReceived {
+				if got != time.Duration(pair.CurrentRoundTripTime*float64(time.Second)) {
+					t.Fatalf("got %v, ICE reported %g seconds", got, pair.CurrentRoundTripTime)
+				}
+				break
+			}
+		}
 		select {
 		case <-ctx.Done():
-			t.Fatal("no RTT for the selected ICE pair")
+			t.Fatal("no response for the selected ICE pair")
 		case <-time.After(20 * time.Millisecond):
-			rtt = p.NetworkRTT()
 		}
 	}
-	t.Log("local ICE round trip", rtt)
 	t.Logf("Decoded %d Opus packets, discarded %d video packets", p.Stats.Decoded.Load(), p.Stats.Video.Load())
+}
+
+func TestPairRTT(t *testing.T) {
+	pair := webrtc.ICECandidatePairStats{CurrentRoundTripTime: 0.00125, ResponsesReceived: 1}
+	if pairRTT(pair, true) != 1250*time.Microsecond || pairRTT(pair, false) != 0 {
+		t.Fatal("incorrect RTT conversion or missing pair handling")
+	}
+	pair.ResponsesReceived = 0
+	if pairRTT(pair, true) != 0 {
+		t.Fatal("unexpected reading before a response")
+	}
 }
