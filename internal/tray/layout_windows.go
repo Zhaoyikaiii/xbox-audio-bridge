@@ -44,6 +44,7 @@ const (
 	quit
 	show
 	openLog
+	connectConsole
 	sleepConsole
 	wakeConsole
 	toggleDetails
@@ -72,18 +73,25 @@ func (a action) binding() kbm.ControlAction {
 	return kbm.ControlNone
 }
 
+func (a action) isGuide() bool {
+	return a == guideButton || a == connectConsole || a == wakeConsole
+}
+
 func inButton(x, y, cx, cy, radius int) bool {
 	dx, dy := x-cx, y-cy
 	return dx*dx+dy*dy <= radius*radius
 }
 
 func canRetry(s bridge.State) bool {
-	return s.Status != bridge.Suspending && s.Status != bridge.Waking && s.Status != bridge.Paused
+	return s.Status != bridge.Idle && s.Status != bridge.Suspending && s.Status != bridge.Waking && s.Status != bridge.Paused
 }
 
 func (w *window) flyoutHit(x, y int, s bridge.State) action {
 	switch {
 	case inButton(x, y, guideX, guideY, 24):
+		if s.Status == bridge.Idle {
+			return connectConsole
+		}
 		if s.Status == bridge.Connected {
 			return guideButton
 		}

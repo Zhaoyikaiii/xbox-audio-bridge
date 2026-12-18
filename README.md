@@ -47,7 +47,8 @@ To switch from `xbox-audio-bridge`, run the installer above. xboxpipe can read y
 
 - Run `consoles` or `devices` to list options. Pass `--console`, `--device`, or `--mic-device` to `start` to select one.
 - While streaming, press `v` to toggle the mic, `m` to mute, `+` or `-` to adjust volume, and `q` to quit.
-- On Windows, open `xboxpipe-tray.exe` after signing in. Press `Ctrl+Alt+X` to toggle keyboard and mouse control and `Ctrl+Shift+Esc` to release it immediately.
+- On Windows, `xboxpipe-tray.exe` and `xboxpipe tray` start idle. Opening the panel or changing settings leaves the Xbox asleep. To start streaming, click the Xbox button at the top left of the panel or choose **连接 Xbox** from the tray menu. Connecting can wake the console. The CLI commands `run` and `start` still connect immediately.
+- Press `Ctrl+Alt+X` on Windows to toggle keyboard and mouse control and `Ctrl+Shift+Esc` to release it immediately.
 - Run `update` to install the latest release or `update --check` to check for it. Restart the Windows tray app after an update.
 
 ### Windows tray shortcuts

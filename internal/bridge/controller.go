@@ -108,6 +108,7 @@ func Parse(args []string, tray bool) (Options, error) {
 type Status string
 
 const (
+	Idle         Status = "待连接"
 	Connecting   Status = "连接中"
 	Connected    Status = "已连接"
 	Reconnecting Status = "重连中"
@@ -145,6 +146,7 @@ type Controller struct {
 	input                         inputControl
 	onKBMStart                    func()
 	refreshMu                     sync.Mutex
+	startRequest                  chan struct{}
 	sleepRequest                  chan string
 	opts                          Options
 	levels                        audio.Levels
@@ -169,6 +171,11 @@ func New(o Options) *Controller {
 	b := &Controller{opts: o, ctx: ctx, stop: stop, output: o.Device, micDevice: o.MicDevice,
 		state:      State{Status: Disconnected, Console: o.Console},
 		outputWake: make(chan struct{}, 1), micWake: make(chan struct{}, 1), statsKey: make(chan struct{}, 1), panelWake: make(chan struct{}, 1)}
+	if o.Tray {
+		b.state.Status = Idle
+		// Keep an early click even if the input devices are still opening.
+		b.startRequest = make(chan struct{}, 1)
+	}
 	b.loadPreferences()
 	return b
 }
@@ -265,7 +272,9 @@ func (b *Controller) Stop() {
 func (b *Controller) Reconnect() {
 	b.dropInput()
 	b.mu.Lock()
-	if b.attemptCancel != nil && b.state.Status != Suspending && b.state.Status != Waking {
+	if b.state.Status == Idle {
+		signal(b.startRequest)
+	} else if b.attemptCancel != nil && b.state.Status != Suspending && b.state.Status != Waking {
 		b.attemptCancel()
 	}
 	b.mu.Unlock()

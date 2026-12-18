@@ -198,7 +198,7 @@ func (w *window) notify(op, flags, icon uintptr, tip, info string) error {
 func (w *window) refresh(op uintptr) error {
 	s := w.ctrl.State()
 	w.guide.change(guideState(s), time.Now())
-	if w.hover == guideButton || w.hover == wakeConsole {
+	if w.hover.isGuide() {
 		w.hover = w.flyoutHit(guideX, guideY, s)
 	}
 	if w.hover == reconnect && !canRetry(s) {
@@ -347,6 +347,10 @@ func (w *window) act(a action) {
 		w.outputMenu()
 	case toggleHUD:
 		w.ctrl.SetKBMHUD(!w.ctrl.KBMHUD())
+	case connectConsole:
+		if w.ctrl.State().Status == bridge.Idle {
+			w.ctrl.Reconnect()
+		}
 	case reconnect:
 		if canRetry(w.ctrl.State()) {
 			w.ctrl.Reconnect()
@@ -552,7 +556,7 @@ func (w *window) mouse(id uintptr, x, y int) {
 			return
 		}
 		switch a {
-		case keyboardMouse, editShortcuts, guideButton, wakeConsole, reconnect, quit, more, devices:
+		case keyboardMouse, editShortcuts, guideButton, connectConsole, wakeConsole, reconnect, quit, more, devices:
 			w.pressed = a
 			setCapture.Call(w.hwnd)
 			if a == guideButton {

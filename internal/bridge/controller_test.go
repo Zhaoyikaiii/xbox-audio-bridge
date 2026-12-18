@@ -28,7 +28,7 @@ func TestController(t *testing.T) {
 	defer b.Stop()
 	var count atomic.Int32
 	b.OnChange(func() { _ = b.State(); count.Add(1) })
-	if b.MicEnabled() || b.Muted() || b.State().Status != Disconnected {
+	if b.MicEnabled() || b.Muted() || b.State().Status != Idle {
 		t.Fatal("unexpected initial state")
 	}
 	b.SetVolume(2.5)
@@ -97,6 +97,47 @@ func TestControllerDevices(t *testing.T) {
 	}
 }
 
+func TestTrayLocalControlsStayIdle(t *testing.T) {
+	isolateSettings(t)
+	b := New(Options{Tray: true, Console: "test", Reconnect: true, Proxy: "!"})
+	defer b.Stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan struct{})
+	var once sync.Once
+	b.OnChange(func() {
+		if status := b.State().Status; status != Idle {
+			t.Errorf("unexpected tray status %q", status)
+		}
+		once.Do(func() { close(ready) })
+	})
+	done := make(chan error, 1)
+	go func() { done <- b.Run(ctx) }()
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tray did not start")
+	}
+	b.SetPanelOpen(true)
+	b.SetMuted(true)
+	if err := b.SetMicEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	b.SetPanelOpen(false)
+	if s := b.State(); !s.MicEnabled || !s.Muted || s.MicActive || s.CanWake() {
+		t.Fatal("unexpected device state while idle", s)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("idle tray did not stop")
+	}
+}
+
 func TestControllerReconnectStop(t *testing.T) {
 	isolateSettings(t)
 	// Invalid proxy keeps this test entirely offline.
@@ -117,6 +158,8 @@ func TestControllerReconnectStop(t *testing.T) {
 			t.Fatal("state timeout", expected)
 		}
 	}
+	await(Idle)
+	b.Reconnect()
 	await(Connecting)
 	await(Error)
 	b.Reconnect()

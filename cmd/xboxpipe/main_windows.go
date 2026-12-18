@@ -29,7 +29,7 @@ Usage:
       [--reconnect=true] [--mic] [--mic-device NAME_OR_INDEX]
       [--hotkey Ctrl+Alt+X] [--kbm-mode native|gamepad] [--kbm-hud=true] [--mouse-sens 1.0]
       [--xbox-keymap auto|windows|swap|ctrl|CapsLock=LeftCtrl,LeftCtrl=Tab]
-  xboxpipe tray [same options as run]
+  xboxpipe tray [same options as run, waits for manual connection]
 
 Run login once (uses Microsoft device code by default), enable Remote Play on your Xbox, then run the bridge.
 Output and input devices are numbered separately from 1. * marks each Windows default.

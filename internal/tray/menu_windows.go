@@ -225,6 +225,8 @@ func (w *window) menu() {
 	w.submenu(menu, items, true)
 	addItem(menu, mfSeparator, 0, "")
 	switch {
+	case s.Status == bridge.Idle:
+		addItem(menu, 0, uintptr(connectConsole), "连接 Xbox（可能唤醒主机）")
 	case s.Status == bridge.Suspending || s.Status == bridge.Waking:
 		addItem(menu, mfDisabled, 0, string(s.Status)+"…")
 	case s.Status == bridge.Paused:

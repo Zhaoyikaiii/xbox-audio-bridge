@@ -178,6 +178,8 @@ func headerLine(s bridge.State, hover action, details bool, progress float64) (s
 			tap += " · 长按 1.5 秒睡眠"
 		}
 		return tap, primary
+	case connectConsole:
+		return "连接 Xbox（可能唤醒主机）", accent
 	case wakeConsole:
 		return "轻点唤醒并连接", accent
 	case reconnect:
@@ -194,6 +196,8 @@ func headerLine(s bridge.State, hover action, details bool, progress float64) (s
 		return s.LastError, warn
 	}
 	switch s.Status {
+	case bridge.Idle:
+		return "轻点 Xbox 键连接，可能唤醒主机", secondary
 	case bridge.Connected:
 		if details {
 			return consoleSummary(s), secondary
@@ -228,7 +232,9 @@ func (c *canvas) draw(s bridge.State, w *window, frame guideFrame) {
 		name = "Xbox"
 	}
 	c.drawGuide(frame)
-	c.functionKey(retryX, guideY, hover == reconnect, accent)
+	if s.Status != bridge.Idle {
+		c.functionKey(retryX, guideY, hover == reconnect, accent)
+	}
 	c.functionKey(quitX, guideY, hover == quit, warn)
 	if !shortcuts {
 		c.functionKey(quitX, footerY+18, hover == more, accent)
@@ -251,7 +257,7 @@ func (c *canvas) draw(s bridge.State, w *window, frame guideFrame) {
 	// No further CPU writes to the DIB until the next GdiFlush.
 	c.text(68, 13, 190, 26, left, primary, yahei, 17, 600, name)
 	sub, subColor := headerLine(s, hover, details, frame.progress)
-	if shortcuts && frame.progress == 0 && hover != guideButton && hover != quit && hover != reconnect {
+	if shortcuts && frame.progress == 0 && !hover.isGuide() && hover != quit && hover != reconnect {
 		sub, subColor = "快捷键设置 · 点击录制", secondary
 	}
 	c.text(68, 39, 193, 19, left, subColor, yahei, 12, 400, sub)
@@ -264,7 +270,9 @@ func (c *canvas) draw(s bridge.State, w *window, frame guideFrame) {
 	if hover == quit {
 		quitInk = warn
 	}
-	c.glyph(retryX-18, guideY-18, 36, 36, retryInk, 15, "\ue72c")
+	if s.Status != bridge.Idle {
+		c.glyph(retryX-18, guideY-18, 36, 36, retryInk, 15, "\ue72c")
+	}
 	c.glyph(quitX-18, guideY-18, 36, 36, quitInk, 13, "\ue8bb")
 	if shortcuts {
 		return
@@ -388,7 +396,7 @@ func (w *window) paint() {
 	s, now := w.ctrl.State(), time.Now()
 	w.guide.change(guideState(s), now)
 	level, animating := w.guide.intensity(now)
-	frame := guideFrame{level: level, progress: w.hold.progress(now), fault: w.guide.status == bridge.Error, hover: w.hover == guideButton || w.hover == wakeConsole}
+	frame := guideFrame{level: level, progress: w.hold.progress(now), fault: w.guide.status == bridge.Error, hover: w.hover.isGuide()}
 	w.animateGuide(animating || w.pressed == guideButton)
 	if r := guideRect(w.dpi); c.guide != nil && ps.Area == r {
 		flush.Call()

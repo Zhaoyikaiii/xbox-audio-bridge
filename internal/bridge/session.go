@@ -49,6 +49,17 @@ func (b *Controller) Run(parent context.Context) error {
 	defer b.Stop()
 	b.openInput()
 	defer b.closeInput()
+	// Starting a Remote Play session can wake a sleeping Xbox on its own.
+	// Keep local tray controls available until the user requests a connection.
+	if b.opts.Tray {
+		b.opts.diagnostic("tray idle")
+		b.notify()
+		select {
+		case <-b.ctx.Done():
+			return nil
+		case <-b.startRequest:
+		}
+	}
 	return b.runAttempts(parent, b.runConnection, b.consolePower)
 }
 

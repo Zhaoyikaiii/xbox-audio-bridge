@@ -69,6 +69,34 @@ func TestFlyoutActions(t *testing.T) {
 	}
 }
 
+func TestIdleTrayConnect(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	// Queue a click before Run starts. An invalid proxy keeps the attempt offline.
+	b := bridge.New(bridge.Options{Tray: true, Proxy: "!"})
+	defer b.Stop()
+	w := &window{ctrl: b}
+	s := b.State()
+	if s.Status != bridge.Idle || iconFor(s) != dim || s.CanWake() {
+		t.Fatal("expected an idle tray with no power action")
+	}
+	if hint, _ := headerLine(s, nothing, false, 0); !strings.Contains(hint, "连接") || !strings.Contains(hint, "唤醒") {
+		t.Fatal("missing connection hint", hint)
+	}
+	w.act(w.flyoutHit(guideX, guideY, s))
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var connected bool
+	b.OnChange(func() {
+		if b.State().Status == bridge.Connecting {
+			connected = true
+			cancel()
+		}
+	})
+	if err := b.Run(ctx); err != nil || !connected {
+		t.Fatal("guide click did not start the first connection", err)
+	}
+}
+
 func exampleConsole() bridge.State {
 	enabled := true
 	keys, _ := kbm.LoadHotkeys(config.Settings{})
@@ -90,6 +118,7 @@ func TestFlyoutPower(t *testing.T) {
 		status       bridge.Status
 		guide, retry action
 	}{
+		{bridge.Idle, connectConsole, nothing},
 		{bridge.Connected, guideButton, reconnect},
 		{bridge.Suspending, nothing, nothing},
 		{bridge.Paused, wakeConsole, nothing},
@@ -136,6 +165,8 @@ func TestFlyoutPower(t *testing.T) {
 					c.draw(s, &window{hover: guideButton}, frame)
 					flush.Call()
 					preview(t, &c, prefix+"-hold.png")
+				} else if s.Status == bridge.Idle {
+					preview(t, &c, prefix+"-idle.png")
 				} else if s.Status == bridge.Paused {
 					preview(t, &c, prefix+"-off.png")
 				} else if s.Status == bridge.Error {
