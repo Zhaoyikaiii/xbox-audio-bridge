@@ -62,9 +62,18 @@ type chatConsole struct {
 	calls int
 }
 
+func (c *chatConsole) SDP(ctx context.Context, offer string) (string, error) {
+	answer, err := c.localConsole.SDP(ctx, offer)
+	// The Xbox accepts stereo game audio but doesn't request a stereo mic.
+	return strings.Replace(answer, ";stereo=1", "", 1), err
+}
+
 func (c *chatConsole) ChatSDP(_ context.Context, offer string, id int) (string, error) {
 	c.calls++
 	c.pc.OnICECandidate(nil)
+	if !strings.Contains(offer, "a=fmtp:111 "+opusCapability.SDPFmtpLine) {
+		return "", errors.New("lost stereo receive preference in chat offer")
+	}
 	if id != c.calls+1 || strings.Count(offer, "m=audio ") != 1 || !strings.Contains(offer, "xbox-mic audio-mic") {
 		return "", fmt.Errorf("unexpected chat offer %d: %s", id, offer)
 	}

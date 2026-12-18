@@ -92,6 +92,11 @@ func (p *Peer) negotiateMic(ctx context.Context) error {
 			}
 		}()
 	}
+	// Pion otherwise reuses the Xbox answer's fmtp, which omits stereo=1.
+	// Keep requesting stereo game audio even though we send a mono mic.
+	if err := m.audio.SetCodecPreferences([]webrtc.RTPCodecParameters{{RTPCodecCapability: opusCapability}}); err != nil {
+		return err
+	}
 	offer, err := p.pc.CreateOffer(nil)
 	if err != nil {
 		return err

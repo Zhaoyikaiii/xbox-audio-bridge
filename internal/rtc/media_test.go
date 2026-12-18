@@ -32,20 +32,26 @@ func TestOpusStereo48k(t *testing.T) {
 			if err != nil || b[0]>>3 != f.config || b[0]&4 == 0 {
 				t.Fatal("incorrect TOC or fixture", err)
 			}
-			d, err := opus.NewDecoder(48000, 2)
+			d, err := opus.NewDecoder(audio.Rate, audio.Channels)
 			if err != nil {
 				t.Fatal(err)
 			}
-			out := make([]int16, 1920)
-			n, err := d.Decode(b, out)
-			if err != nil || n != 960 || d.FinalRange() != f.final {
-				t.Fatalf("samples %d, final range %d, err %v", n, d.FinalRange(), err)
+			levels := &audio.Levels{}
+			levels.Set(1)
+			s := stream{decoder: d, ring: audio.NewRing(30, levels), stats: &Counters{}}
+			s.packet(1, b)
+			n := d.LastPacketDuration()
+			if n != 960 || d.FinalRange() != f.final || s.ring.Stats().BufferedMS != 20 {
+				t.Fatalf("samples %d, final range %d, buffer %+v", n, d.FinalRange(), s.ring.Stats())
 			}
-			// Detect mono duplication, channel swap and incorrect sample rate.
+			// Check the interleaved samples sent to the device, including the
+			// playback queue and gain stage, for duplication or swapped channels.
+			out := make([]float32, 2*n)
+			s.ring.Render(out, make([]int16, len(out)))
 			power := func(channel int, hz float64) float64 {
 				var re, im float64
 				for i := 360; i < n; i++ {
-					x := float64(out[2*i+channel])
+					x := float64(out[2*i+channel]) * 32768
 					a := 2 * math.Pi * float64(i) * hz / 48000
 					re += x * math.Cos(a)
 					im += x * math.Sin(a)
