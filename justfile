@@ -23,6 +23,13 @@ build:
 build:
     MACOSX_DEPLOYMENT_TARGET=13.0 go build -trimpath -ldflags "-s -w -X main.version={{version}} -linkmode=external -extldflags=-Wl,-sectcreate,__TEXT,__info_plist,cmd/{{name}}/Info.plist" -o dist/bin/{{name}} ./cmd/{{name}}
     codesign --force --sign - dist/bin/{{name}}
+    go run ./tools/icon macos
+    mkdir -p dist/bin/{{name}}.app/Contents/MacOS dist/bin/{{name}}.app/Contents/Resources
+    iconutil -c icns dist/xboxpipe.iconset -o dist/bin/{{name}}.app/Contents/Resources/xboxpipe.icns
+    cp cmd/{{name}}-tray/Info.plist dist/bin/{{name}}.app/Contents/Info.plist
+    version='{{version}}'; if [ "$version" != dev ]; then for field in CFBundleVersion CFBundleShortVersionString; do plutil -replace "$field" -string "${version#v}" dist/bin/{{name}}.app/Contents/Info.plist; done; fi
+    MACOSX_DEPLOYMENT_TARGET=13.0 go build -trimpath -ldflags "-s -w" -o dist/bin/{{name}}.app/Contents/MacOS/{{name}}-tray ./cmd/{{name}}-tray
+    codesign --force --sign - dist/bin/{{name}}.app
 
 [windows]
 package: build
@@ -30,4 +37,4 @@ package: build
 
 [macos]
 package: build
-    tar -czf dist/{{archive}}.tar.gz -C dist/bin {{name}}
+    COPYFILE_DISABLE=1 tar -czf dist/{{archive}}.tar.gz -C dist/bin {{name}} {{name}}.app

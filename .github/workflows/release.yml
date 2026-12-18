@@ -18,7 +18,7 @@ jobs:
           - runner: windows-2025
             asset: windows-amd64
             extension: zip
-          - runner: macos-26
+          - runner: macos-15
             asset: macos-arm64
             extension: tar.gz
           - runner: macos-15-intel
@@ -59,6 +59,14 @@ jobs:
           test "$(dist/bin/xboxpipe --version)" = "$RELEASE_VERSION"
           bash -n scripts/install.sh
           codesign --verify dist/bin/xboxpipe
+          codesign --verify --strict dist/bin/xboxpipe.app
+          test -s dist/bin/xboxpipe.app/Contents/Resources/xboxpipe.icns
+          test -x dist/bin/xboxpipe.app/Contents/MacOS/xboxpipe-tray
+          dist/bin/xboxpipe.app/Contents/MacOS/xboxpipe-tray --check
+          plutil -lint dist/bin/xboxpipe.app/Contents/Info.plist
+          if [ "$RELEASE_VERSION" != dev ]; then
+            test "$(plutil -extract CFBundleShortVersionString raw dist/bin/xboxpipe.app/Contents/Info.plist)" = "${RELEASE_VERSION#v}"
+          fi
           otool -P dist/bin/xboxpipe | grep -q NSMicrophoneUsageDescription
           dist/bin/xboxpipe --help
           dist/bin/xboxpipe devices
@@ -93,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, macos-26, macos-15-intel]
+        runner: [windows-2025, macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Install from the public Windows command
@@ -110,4 +118,6 @@ jobs:
           /bin/bash -c "$installer" -- --install-only
           exe="$HOME/.local/bin/xboxpipe"
           test "$("$exe" --version)" = "$GITHUB_REF_NAME"
+          codesign --verify --strict "$HOME/Applications/xboxpipe.app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$HOME/Applications/xboxpipe.app/Contents/Info.plist")" = "${GITHUB_REF_NAME#v}"
           "$exe" update --check
